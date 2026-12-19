@@ -201,3 +201,33 @@ func TestSearchTitles_SkipsResultWhenExternalIDsCallFails(t *testing.T) {
 		t.Fatalf("item0 %+v", items[0])
 	}
 }
+
+// TMDB's vote_average has up to three decimals (7.702); a rating everywhere
+// else in the app has one, so the provider rounds it on the way in.
+func TestRatingsAreRoundedToOneDecimal(t *testing.T) {
+	srv := newTestServer(t, map[string]string{
+		"/find/tt0000001": `{"movie_results":[{"id":1}],"tv_results":[]}`,
+		"/movie/1": `{"id":1,"title":"New Film","release_date":"2026-01-01","runtime":100,
+			"vote_average":7.702,"vote_count":10,"external_ids":{"imdb_id":"tt0000001"}}`,
+		"/search/multi": `{"results":[{"id":1,"media_type":"movie","title":"New Film",
+			"release_date":"2026-01-01","vote_average":6.951,"vote_count":10}]}`,
+		"/movie/1/external_ids": `{"imdb_id":"tt0000001"}`,
+	})
+	defer srv.Close()
+
+	p := newWithBaseURL(srv.URL, "key")
+	got, err := p.GetTitle(context.Background(), "tt0000001")
+	if err != nil {
+		t.Fatalf("GetTitle: %v", err)
+	}
+	if got.Rating.AggregateRating != 7.7 {
+		t.Fatalf("title rating %v, want 7.7", got.Rating.AggregateRating)
+	}
+	items, err := p.SearchTitles(context.Background(), "new film", 5)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 1 || items[0].Rating.AggregateRating != 7 {
+		t.Fatalf("search rating %+v, want 7", items)
+	}
+}

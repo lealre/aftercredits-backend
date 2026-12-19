@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -216,7 +217,7 @@ func (p *Provider) getMovie(ctx context.Context, imdbID string, tmdbID int) (*ti
 		StartYear:       yearFromDate(d.ReleaseDate),
 		RuntimeSeconds:  d.Runtime * 60,
 		Genres:          genreNames(d.Genres),
-		Rating:          titleprovider.Rating{AggregateRating: d.VoteAverage, VoteCount: d.VoteCount},
+		Rating:          titleprovider.Rating{AggregateRating: oneDecimal(d.VoteAverage), VoteCount: d.VoteCount},
 		Plot:            d.Overview,
 		Directors:       crewByJob(d.Credits.Crew, "Director"),
 		Writers:         crewByDepartment(d.Credits.Crew, "Writing"),
@@ -248,7 +249,7 @@ func (p *Provider) getTV(ctx context.Context, imdbID string, tmdbID int) (*title
 		StartYear:       yearFromDate(d.FirstAirDate),
 		RuntimeSeconds:  runtime,
 		Genres:          genreNames(d.Genres),
-		Rating:          titleprovider.Rating{AggregateRating: d.VoteAverage, VoteCount: d.VoteCount},
+		Rating:          titleprovider.Rating{AggregateRating: oneDecimal(d.VoteAverage), VoteCount: d.VoteCount},
 		Plot:            d.Overview,
 		Directors:       crewByJob(d.Credits.Crew, "Director"),
 		Writers:         crewByDepartment(d.Credits.Crew, "Writing"),
@@ -310,7 +311,7 @@ func (p *Provider) SearchTitles(ctx context.Context, query string, limit int) ([
 		item := titleprovider.SearchItem{
 			ID:           ext.IMDbID,
 			PrimaryImage: imageOf(r.PosterPath),
-			Rating:       titleprovider.Rating{AggregateRating: r.VoteAverage, VoteCount: r.VoteCount},
+			Rating:       titleprovider.Rating{AggregateRating: oneDecimal(r.VoteAverage), VoteCount: r.VoteCount},
 		}
 		if r.MediaType == "movie" {
 			item.Type = "movie"
@@ -428,7 +429,7 @@ func mapEpisode(e tmdbEpisode) titleprovider.Episode {
 		PrimaryImage:  imageOf(e.StillPath),
 		Season:        strconv.Itoa(e.SeasonNumber),
 		EpisodeNumber: e.EpisodeNumber,
-		Rating:        &titleprovider.Rating{AggregateRating: e.VoteAverage, VoteCount: e.VoteCount},
+		Rating:        &titleprovider.Rating{AggregateRating: oneDecimal(e.VoteAverage), VoteCount: e.VoteCount},
 	}
 	if e.Runtime != nil {
 		secs := *e.Runtime * 60
@@ -568,4 +569,10 @@ type searchMultiResult struct {
 	FirstAirDate string  `json:"first_air_date"`
 	VoteAverage  float64 `json:"vote_average"`
 	VoteCount    int     `json:"vote_count"`
+}
+
+// oneDecimal rounds TMDB's vote_average (up to three decimals, e.g. 7.702) to
+// the one decimal every rating in the app has.
+func oneDecimal(v float64) float64 {
+	return math.Round(v*10) / 10
 }
