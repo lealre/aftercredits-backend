@@ -63,8 +63,8 @@ pi-watcher's backups are plain `pg_dump --format=custom` files:
 # in pi-watcher: download one (newest first with `backup list aftercredits`)
 docker compose run --rm backup fetch aftercredits aftercredits-YYYYMMDD_HHMMSS.dump
 # then restore it into a database, as the admin role
-docker cp ~/pi-watcher-data/staging/fetch/aftercredits-YYYYMMDD_HHMMSS.dump aftercredits-postgres:/tmp/r.dump
-docker exec aftercredits-postgres pg_restore -U pgadmin -d <database> --no-owner /tmp/r.dump
+docker cp ~/pi-watcher-data/staging/fetch/aftercredits-YYYYMMDD_HHMMSS.dump postgres:/tmp/r.dump
+docker exec postgres pg_restore -U pgadmin -d <database> --no-owner /tmp/r.dump
 ```
 
 Restore into a scratch database first and compare before replacing live data.

@@ -200,7 +200,7 @@ Create a local backup of your Postgres data:
 This script:
 - Creates a logical backup using `pg_dump` (custom format) from the Docker container
 - Wraps the dump into a compressed tar.gz at `./backups/pg_dump_<timestamp>.tar.gz`
-- Requires Postgres to be running in Docker container named `aftercredits-postgres`
+- Requires Postgres running in a Docker container: `postgres` (pi-infra, on the Pi) by default, or set `PG_CONTAINER` (e.g. `aftercredits-postgres-dev` locally)
 
 **Setup rclone:**
 ```bash
