@@ -17,15 +17,15 @@ mkdir -p "${BACKUP_DIR}"
 
 echo "📦 Starting Postgres logical backup..."
 
-docker exec aftercredits-postgres pg_dump \
+docker exec "${PG_CONTAINER:-postgres}" pg_dump \
   -U "${POSTGRES_USER:-aftercredits}" \
   -d "${POSTGRES_DB:-aftercredits}" \
   --format=custom \
   --file "/tmp/${BACKUP_NAME}.dump"
 
-docker cp "aftercredits-postgres:/tmp/${BACKUP_NAME}.dump" "${BACKUP_DIR}/"
+docker cp "${PG_CONTAINER:-postgres}:/tmp/${BACKUP_NAME}.dump" "${BACKUP_DIR}/"
 
-docker exec aftercredits-postgres rm -f "/tmp/${BACKUP_NAME}.dump"
+docker exec "${PG_CONTAINER:-postgres}" rm -f "/tmp/${BACKUP_NAME}.dump"
 
 tar -czf "${BACKUP_DIR}/${BACKUP_NAME}.tar.gz" -C "${BACKUP_DIR}" "${BACKUP_NAME}.dump"
 rm -f "${BACKUP_DIR}/${BACKUP_NAME}.dump"

@@ -30,17 +30,17 @@ echo "📦 Extracting backup file..."
 tar -xzf "${BACKUP_FILE}" -C "${BACKUP_DIR}"
 
 echo "📦 Copying backup to container..."
-docker cp "${BACKUP_DIR}/${BACKUP_NAME}.dump" "aftercredits-postgres:/tmp/${BACKUP_NAME}.dump"
+docker cp "${BACKUP_DIR}/${BACKUP_NAME}.dump" "${PG_CONTAINER:-postgres}:/tmp/${BACKUP_NAME}.dump"
 
 echo "📦 Starting Postgres restore..."
-docker exec aftercredits-postgres pg_restore \
+docker exec "${PG_CONTAINER:-postgres}" pg_restore \
   -U "${POSTGRES_USER:-aftercredits}" \
   -d "${POSTGRES_DB:-aftercredits}" \
   --clean --if-exists \
   "/tmp/${BACKUP_NAME}.dump"
 
 echo "🧹 Cleaning up..."
-docker exec aftercredits-postgres rm -f "/tmp/${BACKUP_NAME}.dump"
+docker exec "${PG_CONTAINER:-postgres}" rm -f "/tmp/${BACKUP_NAME}.dump"
 rm -f "${BACKUP_DIR}/${BACKUP_NAME}.dump"
 
 echo "✅ Restore completed!"
