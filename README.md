@@ -207,6 +207,15 @@ Pull without building: `docker pull ghcr.io/lealre/aftercredits-backend-api:main
 `docker-compose.yaml` names the same image (`AFTERCREDITS_BACKEND_TAG`, default `main`), so use
 `docker compose up -d --build` to run your own code.
 
+On the Pi, pi-infra's `pi deploy` deploys `main` (this repo's `pi.yaml`): a new commit is deployed
+once both images are on GHCR as `sha-<7>` (it waits quietly while CI builds them, and warns once
+on the hub past 45 min). It backs up the database, pulls them, tags them `:main` locally (the one
+before keeps `:pi-deployer-previous`), runs `docker compose up -d --no-build db-setup backend` and
+restarts the frontend in the aftercredits checkout (where the stack's compose file is), waits for
+health, and on a failure puts the previous images and commit back. The weekly movies update runs
+the local `ghcr.io/lealre/aftercredits-backend-routines:main`, so it always matches the deployed
+backend.
+
 ## Database Backup & Restore
 
 ### 1. Backup Postgres Data (Local)

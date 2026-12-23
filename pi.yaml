@@ -1,0 +1,30 @@
+# How the aftercredits backend lives on the Pi: its deploy. Read by pi-infra's `pi` (`pi render`
+# writes the Pi's deploy.yaml from every app's pi.yaml). Schema: pi-infra README, "Manifests".
+# No secrets.
+#
+# The rest of aftercredits (the stack's compose file, the frontend, the hub tile, the weekly movies
+# update and the backup) is described by lealre/aftercredits' pi.yaml: the compose project
+# `aftercredits` lives in that checkout, so this deploy runs its commands there.
+app: aftercredits-backend
+compose_project: aftercredits           # `name:` of aftercredits' docker-compose.yaml
+# no notifier project: no scheduled job here (the movies update reports as aftercredits')
+
+deploy:
+  - branch: main
+    # built by ci.yml (job `images`): a commit is deployed once both images are on GHCR as
+    # sha-<7 of the commit>; `pi` pulls them and tags them :main (the compose default,
+    # AFTERCREDITS_BACKEND_TAG), so `up --no-build` runs the deployed backend and the movies-update
+    # job (`docker run ... ghcr.io/lealre/aftercredits-backend-routines:main`) the same version.
+    images:
+      - ghcr.io/lealre/aftercredits-backend-api        # backend and db-setup
+      - ghcr.io/lealre/aftercredits-backend-routines   # the weekly movies update (a one-shot)
+    dir: ~/Github/aftercredits          # where the compose file is
+    backup: [aftercredits]              # declared in aftercredits' pi.yaml
+    up:
+      # db-setup applies the migrations (backend waits for it: service_completed_successfully)
+      - docker compose up -d --no-build db-setup backend
+      # nginx resolves `backend` once at start: a recreated backend may have a new address
+      - docker compose restart frontend
+    health:
+      services: [backend, frontend]
+      http: [http://127.0.0.1:8081/]   # /api/ answers 401 (login): the backend has its container healthcheck
