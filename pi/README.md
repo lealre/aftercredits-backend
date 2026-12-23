@@ -46,8 +46,12 @@ plain role.
    out at `~/Github/pi-watcher` the line is wrapped by `notifier-run`; the token
    (`NOTIFIER_TOKEN_AFTERCREDITS`) comes from pi-watcher's `.env`.
 
-After a backend release, re-run `./setup-cron.sh` on the Pi (from a `git pull`ed
-checkout) so the next run uses the new code. The installed line doesn't change.
+On the Pi this is now done by pi-infra's `pi` instead: the job is declared in
+lealre/aftercredits' `pi.yaml` (`movies-update`, run by cron as
+`pi job aftercredits movies-update`), and the image is the one the backend deploy
+pulled (this repo's `pi.yaml`), `ghcr.io/lealre/aftercredits-backend-routines:main`
+locally, so each run uses the deployed backend's code. Nothing to re-run after a
+merge. `setup-cron.sh` stays for a machine without `pi`.
 
 ## How it works
 
@@ -75,8 +79,8 @@ Restore into a scratch database first and compare before replacing live data.
 ## Troubleshooting
 
 ```bash
-crontab -l | grep aftercredits-routines        # the installed line
-docker images | grep aftercredits-routines     # the image
+crontab -l | grep movies-update               # the installed line
+docker images | grep aftercredits-backend-routines   # the image (:main = deployed)
 tail -f pi/movies-update.log                   # last runs
 ```
 
@@ -84,5 +88,5 @@ Run the job once by hand (it is the real update, safe to repeat):
 
 ```bash
 docker run --rm --env-file .env.routines --env-file .env -v $(pwd)/.env:/app/.env:ro \
-  --network infra aftercredits-routines:latest
+  --network infra ghcr.io/lealre/aftercredits-backend-routines:main
 ```
