@@ -24,6 +24,7 @@ invariants) are documented in **[docs/CONVENTIONS.md](docs/CONVENTIONS.md)**.
   - [What is collected](#what-is-collected)
   - [Running it on the Pi](#running-it-on-the-pi)
 - [Running Tests](#running-tests)
+- [Container images (GHCR)](#container-images-ghcr)
 - [Database Backup & Restore](#database-backup--restore)
   - [1. Backup Postgres Data (Local)](#1-backup-postgres-data-local)
   - [2. Scheduled Backups and Updates (Raspberry Pi / Cron)](#2-scheduled-backups-and-updates-raspberry-pi--cron)
@@ -103,7 +104,7 @@ Prometheus and Grafana run as their own stack, deliberately separate from the
 application one:
 
 ```bash
-docker compose up -d                                       # postgres, migrations, backend
+docker compose up -d --build                               # postgres, migrations, backend
 docker compose -f docker-compose.observability.yaml up -d  # prometheus, grafana
 ```
 
@@ -187,6 +188,25 @@ go test ./tests -v
 
 This will run all the tests in the tests directory.
 
+## Container images (GHCR)
+
+The `ci` workflow builds the images after the tests and style checks pass, on every push to `main`
+and on every `v*` tag, and pushes them to the GitHub Container Registry (public, like this repo):
+
+| image | Dockerfile | platforms |
+|---|---|---|
+| `ghcr.io/lealre/aftercredits-backend-api` (backend + `database` CLI, used by `backend` and `db-setup`) | `Dockerfile.push` | linux/arm64, linux/amd64 |
+| `ghcr.io/lealre/aftercredits-backend-routines` (the movies update) | `pi/Dockerfile.routines` | linux/arm64 |
+
+Tags: `sha-<first 7 of the commit>` and `main` for `main`; `vX.Y.Z` and `latest` for a release
+tag. The workflow keeps the newest 10 tagged versions of each image (releases, `main` and `latest`
+are never deleted) and deletes untagged ones. No Docker Hub push any more: the old
+`lealre/aftercredits-backend` image there is no longer updated.
+
+Pull without building: `docker pull ghcr.io/lealre/aftercredits-backend-api:main`. The local
+`docker-compose.yaml` names the same image (`AFTERCREDITS_BACKEND_TAG`, default `main`), so use
+`docker compose up -d --build` to run your own code.
+
 ## Database Backup & Restore
 
 ### 1. Backup Postgres Data (Local)
@@ -222,7 +242,7 @@ For automated scheduled tasks (backups to Google Drive and movie information upd
 ```bash
 cd pi
 cp .env.example .env
-./setup-cron.sh   # builds the image and prints the crontab line; never edits the crontab
+./setup-cron.sh   # builds the image (ROUTINES_IMAGE=...: pulls it) and prints the crontab line
 ```
 Install the printed line with `crontab -e`.
 

@@ -1,4 +1,7 @@
-FROM golang:1.26-alpine AS builder
+# The builder runs on the build machine's own platform and cross-compiles: no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -10,7 +13,7 @@ RUN go mod download
 COPY . ./
 
 # Build the routines binary
-RUN go build -o routines ./cmd/routines/main.go
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o routines ./cmd/routines/main.go
 
 # Final stage
 FROM alpine:3.21
