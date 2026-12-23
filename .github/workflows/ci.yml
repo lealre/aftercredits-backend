@@ -9,6 +9,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # a release tag runs the checks too, then publishes vX.Y.Z (see `images` below)
+    tags: ['v*']
 
 jobs:
   tests:
@@ -79,3 +81,88 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+  # The deploy images on GHCR (public), only for a push to main or a v* tag and only after the
+  # checks pass. Built on a GitHub-hosted arm64 runner (free for public repos): the Go compile
+  # cross-compiles on the runner's own platform (Dockerfile.push, pi/Dockerfile.routines), so the
+  # amd64 variant of the API image costs only the final stage's emulated `apk add`.
+  #   main:   :sha-<first 7 of the commit> and :main
+  #   v1.2.3: :v1.2.3, :latest (not for a pre-release) and :sha-<7>
+  # OCI labels (source, revision) from metadata-action; provenance and SBOM off. Layer cache in
+  # the Actions cache. Only GITHUB_TOKEN (packages: write); no secrets.
+  images:
+    name: Image ${{ matrix.image }}
+    if: github.event_name == 'push'
+    needs: [tests, style]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            file: Dockerfile.push
+            platforms: linux/arm64,linux/amd64
+          - image: routines
+            file: pi/Dockerfile.routines
+            platforms: linux/arm64
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+        if: contains(matrix.platforms, 'amd64')
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/lealre/aftercredits-backend-${{ matrix.image }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=main,enable={{is_default_branch}}
+            type=semver,pattern=v{{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: ${{ matrix.platforms }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  # Keep the newest 10 tagged versions of each image (releases, main and latest never go) and
+  # delete untagged ones. The action deletes a multi-arch image together with its platform
+  # manifests, and never treats those children as untagged leftovers.
+  ghcr-cleanup:
+    name: GHCR cleanup
+    needs: images
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          packages: aftercredits-backend-api,aftercredits-backend-routines
+          keep-n-tagged: 10
+          delete-untagged: true
+          use-regex: true
+          exclude-tags: '^(main|latest|v\d+\.\d+\.\d+.*)$'

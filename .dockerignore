@@ -5,6 +5,9 @@
 .env
 .env.*
 !.env.example
+# pi/.env (the cron job's) and any other nested env file
+**/.env
+**/.env.*
 
 # Real database dumps live here and contain real user data / password hashes.
 backups/

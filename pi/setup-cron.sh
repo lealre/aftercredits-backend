@@ -64,8 +64,18 @@ if [ -n "${DEPLOY_ENV_FILE}" ] && [ -f "${DEPLOY_ENV_FILE}" ]; then
     ROUTINES_ENV_ARGS="--env-file ${derived} --env-file ${ENV_FILE}"
 fi
 
-log "Building routines image..."
-docker build -f "${SCRIPT_DIR}/Dockerfile.routines" -t aftercredits-routines:latest "${PROJECT_ROOT}"
+# ROUTINES_IMAGE (e.g. ghcr.io/lealre/aftercredits-backend-routines:main, pushed by the ci
+# workflow): pull that image instead of building, and tag it aftercredits-routines:latest, so the
+# crontab line stays the same either way.
+ROUTINES_IMAGE="${ROUTINES_IMAGE:-}"
+if [ -n "${ROUTINES_IMAGE}" ]; then
+    log "Pulling routines image ${ROUTINES_IMAGE}..."
+    docker pull "${ROUTINES_IMAGE}"
+    docker tag "${ROUTINES_IMAGE}" aftercredits-routines:latest
+else
+    log "Building routines image..."
+    docker build -f "${SCRIPT_DIR}/Dockerfile.routines" -t aftercredits-routines:latest "${PROJECT_ROOT}"
+fi
 touch "${LOG_DIR}/movies-update.log"
 
 JOB="docker run --rm ${ROUTINES_ENV_ARGS} -v ${ENV_FILE}:/app/.env:ro --network ${DOCKER_NETWORK} aftercredits-routines:latest >> ${LOG_DIR}/movies-update.log 2>&1"

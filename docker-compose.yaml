@@ -29,6 +29,7 @@ services:
   # (CONVENTIONS §7) — a failed migration is a failed deploy rather than a
   # crash-looping container.
   db-setup:
+    image: ghcr.io/lealre/aftercredits-backend-api:${AFTERCREDITS_BACKEND_TAG:-main}
     build:
       context: .
       dockerfile: Dockerfile
@@ -50,6 +51,7 @@ services:
     restart: "no"
 
   backend:
+    image: ghcr.io/lealre/aftercredits-backend-api:${AFTERCREDITS_BACKEND_TAG:-main}
     build:
       context: .
       dockerfile: Dockerfile

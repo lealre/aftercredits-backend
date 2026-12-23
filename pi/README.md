@@ -19,7 +19,10 @@ Two things that used to live here no longer do:
 ## Files
 
 - `Dockerfile.routines` - image for the movies update (runs unprivileged)
-- `setup-cron.sh` - builds that image and **prints** the crontab line; it never edits the crontab
+- `setup-cron.sh` - builds that image (or, with
+  `ROUTINES_IMAGE=ghcr.io/lealre/aftercredits-backend-routines:main`, pulls the one CI pushed to
+  GHCR and tags it `aftercredits-routines:latest`) and **prints** the crontab line; it never
+  edits the crontab
 - `.env.example` - example `pi/.env`
 - `movies-update.log` - output of each run (created automatically)
 
