@@ -21,6 +21,9 @@ type User struct {
 	IsActive     bool
 	TokenVersion int
 	LastLoginAt  *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// OidcSubject is the identity provider's stable id for this person, nil
+	// when the account has never signed in through the provider.
+	OidcSubject *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }

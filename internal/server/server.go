@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/lealre/movies-backend/internal/activity"
 	"github.com/lealre/movies-backend/internal/api"
 	"github.com/lealre/movies-backend/internal/config"
 	"github.com/lealre/movies-backend/internal/metrics"
+	"github.com/lealre/movies-backend/internal/oidcauth"
 	activityservice "github.com/lealre/movies-backend/internal/services/activity"
 	"github.com/lealre/movies-backend/internal/store"
 	"github.com/lealre/movies-backend/internal/titleprovider"
@@ -36,7 +38,33 @@ func NewServer(ctx context.Context, st store.Store, m *metrics.Metrics) (http.Ha
 		return nil, fmt.Errorf("JWT_SECRET must be set")
 	}
 	slog.Info("title provider selected", "provider", provider.Name())
-	return NewServerWithProvider(ctx, st, provider, secret, m), nil
+
+	var opts []Option
+	// Half-configured provider settings stop the start: silently falling back
+	// to password login would be a different security posture than the one
+	// the operator asked for.
+	oidcCfg, err := oidcauth.FromEnv()
+	if err != nil {
+		return nil, err
+	}
+	if oidcCfg != nil {
+		slog.Info("sign-in goes through the identity provider", "issuer", oidcCfg.Issuer)
+		opts = append(opts, WithOIDC(*oidcCfg, config.AppBaseURL()))
+	}
+	return NewServerWithProvider(ctx, st, provider, secret, m, opts...), nil
+}
+
+// Option adjusts the server NewServerWithProvider builds.
+type Option func(*api.API)
+
+// WithOIDC turns on sign-in through an identity provider and, with it, turns
+// password login off. appBaseURL is the web app's public address.
+func WithOIDC(cfg oidcauth.Config, appBaseURL string) Option {
+	return func(a *api.API) {
+		a.OIDC = oidcauth.New(cfg)
+		a.LoginCodes = activity.NewTicketStore()
+		a.AppBaseURL = strings.TrimRight(appBaseURL, "/")
+	}
 }
 
 // NewServerWithProvider builds the server with an explicit title provider and
@@ -44,14 +72,22 @@ func NewServer(ctx context.Context, st store.Store, m *metrics.Metrics) (http.Ha
 // network) and a test secret. ctx bounds the background work it starts — see
 // NewServer. m is the metrics registry the chain reports into; it is never nil,
 // and callers with no pool pass metrics.New(nil).
-func NewServerWithProvider(ctx context.Context, st store.Store, provider titleprovider.Provider, secret string, m *metrics.Metrics) http.Handler {
+func NewServerWithProvider(ctx context.Context, st store.Store, provider titleprovider.Provider, secret string, m *metrics.Metrics, opts ...Option) http.Handler {
 	mux := http.NewServeMux()
 
 	a := api.NewAPI(st, provider)
+	for _, opt := range opts {
+		opt(a)
+	}
 
 	a.Secret = &secret
 
 	mux.HandleFunc("POST /login", a.LoginHandler)
+	mux.HandleFunc("GET /auth/config", a.AuthConfig)
+	mux.HandleFunc("GET /auth/login", a.OIDCLogin)
+	mux.HandleFunc("GET /auth/callback", a.OIDCCallback)
+	mux.HandleFunc("POST /auth/exchange", a.OIDCExchange)
+	mux.HandleFunc("GET /auth/logout", a.OIDCLogout)
 
 	mux.HandleFunc("GET /users", a.GetUsers)
 	mux.HandleFunc("GET /users/me", a.GetUserMe)

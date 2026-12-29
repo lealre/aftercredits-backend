@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/lealre/movies-backend/internal/oidcauth"
 	"github.com/lealre/movies-backend/internal/services/activity"
 	"github.com/lealre/movies-backend/internal/store"
 	"github.com/lealre/movies-backend/internal/titleprovider"
@@ -15,10 +16,29 @@ type DefaultResponse struct {
 	Message string `json:"message"`
 }
 
+// LoginCodeAuthority mints and redeems short-lived single-use codes for a user
+// id. The in-memory activity.TicketStore satisfies it; like the stream
+// tickets, a deployment with more than one backend would need a shared one.
+type LoginCodeAuthority interface {
+	Issue(userId string) string
+	Redeem(code string) (userId string, ok bool)
+}
+
 type API struct {
 	Db       store.Store
 	Secret   *string
 	Provider titleprovider.Provider
+
+	// OIDC is nil unless sign-in through an identity provider is configured.
+	// When it is set, the provider is the only way in: the password login
+	// route refuses, so there is one authentication system, not two.
+	OIDC *oidcauth.Authenticator
+	// LoginCodes holds the single-use codes that carry a finished sign-in
+	// from the provider's redirect to the web app. Set together with OIDC.
+	LoginCodes LoginCodeAuthority
+	// AppBaseURL is the public address of the web app, where the browser is
+	// sent after a sign-in. No trailing slash.
+	AppBaseURL string
 
 	// Stream is nil unless ACTIVITY_FEED_ENABLED is on: the server only builds
 	// it — and only registers the two routes that use it — inside the flag
@@ -33,6 +53,17 @@ func NewAPI(db store.Store, provider titleprovider.Provider) *API {
 
 var PublicPaths = map[string]bool{
 	"POST /login": true,
+	// Sign-in through the identity provider. All four are reachable without a
+	// session by necessity. /auth/login and /auth/callback are browser
+	// navigations protected by a signed, single-use flow cookie plus the
+	// provider's own state, nonce and PKCE checks; /auth/exchange needs a
+	// single-use code minted by a successful callback; /auth/config tells the
+	// web app which sign-in to show and reveals nothing else.
+	"GET /auth/config":    true,
+	"GET /auth/login":     true,
+	"GET /auth/callback":  true,
+	"POST /auth/exchange": true,
+	"GET /auth/logout":    true,
 	// Registration is NOT public. Once the API faces the open internet an
 	// unauthenticated POST /users is a free account for every attacker, which is
 	// the precondition for most of the authenticated-only attack surface. New

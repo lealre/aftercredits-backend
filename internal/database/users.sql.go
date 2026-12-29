@@ -42,6 +42,34 @@ func (q *Queries) AdminExists(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
+const createOidcUser = `-- name: CreateOidcUser :exec
+INSERT INTO users (id, name, email, username, password_hash, role, is_active, created_at, updated_at, oidc_subject)
+VALUES ($1, $2, $3, $4, '', 'user', true, $5, $5, $6)
+`
+
+type CreateOidcUserParams struct {
+	ID          string
+	Name        string
+	Email       string
+	Username    string
+	CreatedAt   pgtype.Timestamptz
+	OidcSubject pgtype.Text
+}
+
+// An account created by a first sign-in through the provider. It has no
+// password here: the provider is the only way in.
+func (q *Queries) CreateOidcUser(ctx context.Context, arg CreateOidcUserParams) error {
+	_, err := q.db.Exec(ctx, createOidcUser,
+		arg.ID,
+		arg.Name,
+		arg.Email,
+		arg.Username,
+		arg.CreatedAt,
+		arg.OidcSubject,
+	)
+	return err
+}
+
 const createUser = `-- name: CreateUser :exec
 INSERT INTO users (
     id, name, email, username, password_hash, avatar_url, role,
@@ -100,7 +128,7 @@ func (q *Queries) DeleteUserById(ctx context.Context, id string) (int64, error) 
 }
 
 const getAllUsers = `-- name: GetAllUsers :many
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users ORDER BY id
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject FROM users ORDER BY id
 `
 
 func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
@@ -125,6 +153,7 @@ func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TokenVersion,
+			&i.OidcSubject,
 		); err != nil {
 			return nil, err
 		}
@@ -136,8 +165,34 @@ func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const getUserByEmail = `-- name: GetUserByEmail :one
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject FROM users WHERE email <> '' AND lower(email) = lower($1)
+`
+
+// Case-insensitive, and never matches the empty address legacy rows carry.
+func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByEmail, lower)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.AvatarUrl,
+		&i.Role,
+		&i.IsActive,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TokenVersion,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
 const getUserById = `-- name: GetUserById :one
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users WHERE id = $1
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserById(ctx context.Context, id string) (User, error) {
@@ -156,12 +211,38 @@ func (q *Queries) GetUserById(ctx context.Context, id string) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.OidcSubject,
+	)
+	return i, err
+}
+
+const getUserByOidcSubject = `-- name: GetUserByOidcSubject :one
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject FROM users WHERE oidc_subject = $1
+`
+
+func (q *Queries) GetUserByOidcSubject(ctx context.Context, oidcSubject pgtype.Text) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByOidcSubject, oidcSubject)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.AvatarUrl,
+		&i.Role,
+		&i.IsActive,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TokenVersion,
+		&i.OidcSubject,
 	)
 	return i, err
 }
 
 const getUserByUsernameOrEmail = `-- name: GetUserByUsernameOrEmail :one
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject FROM users
 WHERE (username = $1 OR $1 = '') AND (email = $2 OR $2 = '')
 `
 
@@ -186,6 +267,7 @@ func (q *Queries) GetUserByUsernameOrEmail(ctx context.Context, arg GetUserByUse
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.OidcSubject,
 	)
 	return i, err
 }
@@ -232,6 +314,27 @@ func (q *Queries) IncrementUserTokenVersion(ctx context.Context, id string) (int
 	return result.RowsAffected(), nil
 }
 
+const linkUserOidcSubject = `-- name: LinkUserOidcSubject :execrows
+UPDATE users SET oidc_subject = $2, updated_at = now()
+WHERE id = $1 AND oidc_subject IS NULL
+`
+
+type LinkUserOidcSubjectParams struct {
+	ID          string
+	OidcSubject pgtype.Text
+}
+
+// Attaches a provider identity to an account that has none yet. The
+// "oidc_subject IS NULL" guard makes it impossible to re-point an account that
+// is already linked: zero rows come back instead.
+func (q *Queries) LinkUserOidcSubject(ctx context.Context, arg LinkUserOidcSubjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkUserOidcSubject, arg.ID, arg.OidcSubject)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeGroupMember = `-- name: RemoveGroupMember :exec
 DELETE FROM group_members WHERE group_id = $1 AND user_id = $2
 `
@@ -272,7 +375,7 @@ const updateUserInfo = `-- name: UpdateUserInfo :one
 UPDATE users
 SET name = $2, email = $3, username = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version
+RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject
 `
 
 type UpdateUserInfoParams struct {
@@ -303,6 +406,7 @@ func (q *Queries) UpdateUserInfo(ctx context.Context, arg UpdateUserInfoParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.OidcSubject,
 	)
 	return i, err
 }
@@ -311,7 +415,7 @@ const updateUserLastLoginAt = `-- name: UpdateUserLastLoginAt :one
 UPDATE users
 SET last_login_at = now()
 WHERE id = $1
-RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version
+RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, oidc_subject
 `
 
 func (q *Queries) UpdateUserLastLoginAt(ctx context.Context, id string) (User, error) {
@@ -330,6 +434,7 @@ func (q *Queries) UpdateUserLastLoginAt(ctx context.Context, id string) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.OidcSubject,
 	)
 	return i, err
 }
@@ -383,6 +488,17 @@ type UserExistsByUsernameOrEmailParams struct {
 // violation afterwards. The unique indexes remain the race backstop.
 func (q *Queries) UserExistsByUsernameOrEmail(ctx context.Context, arg UserExistsByUsernameOrEmailParams) (bool, error) {
 	row := q.db.QueryRow(ctx, userExistsByUsernameOrEmail, arg.Username, arg.Email)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const usernameExists = `-- name: UsernameExists :one
+SELECT EXISTS(SELECT 1 FROM users WHERE username <> '' AND lower(username) = lower($1))
+`
+
+func (q *Queries) UsernameExists(ctx context.Context, lower string) (bool, error) {
+	row := q.db.QueryRow(ctx, usernameExists, lower)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

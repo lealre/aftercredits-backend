@@ -147,4 +147,5 @@ type User struct {
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
 	TokenVersion int32
+	OidcSubject  pgtype.Text
 }

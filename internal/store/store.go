@@ -34,6 +34,22 @@ type Store interface {
 	UpdateUserGroup(ctx context.Context, userId string, groupId string) (models.User, error)
 	RemoveGroupFromUser(ctx context.Context, userId, groupId string) error
 
+	// ----- Sign-in through the identity provider -----
+
+	GetUserByOidcSubject(ctx context.Context, subject string) (models.User, error)
+	// GetUserByEmail matches case-insensitively and never matches an empty
+	// address.
+	GetUserByEmail(ctx context.Context, email string) (models.User, error)
+	UsernameExists(ctx context.Context, username string) (bool, error)
+	// LinkUserOidcSubject attaches a provider identity to an account that has
+	// none. It returns ErrRecordNotFound when the account does not exist or
+	// is already linked, and ErrDuplicatedRecord when the identity belongs to
+	// another account.
+	LinkUserOidcSubject(ctx context.Context, userId, subject string) error
+	// AddOidcUser creates a password-less account for a first sign-in. It
+	// returns ErrDuplicatedRecord on a username, email or identity collision.
+	AddOidcUser(ctx context.Context, user models.User) error
+
 	// ----- Titles -----
 
 	GetTitleById(ctx context.Context, id string) (models.Title, error)

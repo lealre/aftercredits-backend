@@ -34,6 +34,7 @@ func userRowToModel(u database.User, groups []string) models.User {
 		IsActive:     u.IsActive,
 		TokenVersion: int(u.TokenVersion),
 		LastLoginAt:  timestamptzToPtr(u.LastLoginAt),
+		OidcSubject:  textToPtr(u.OidcSubject),
 		CreatedAt:    u.CreatedAt.Time,
 		UpdatedAt:    u.UpdatedAt.Time,
 	}

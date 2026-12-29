@@ -118,3 +118,10 @@ func MetricsEnabled() bool { return envBool("METRICS_ENABLED", true) }
 // anything, so a non-container run on a shared network should set
 // METRICS_ADDR=127.0.0.1:9090.
 func MetricsAddr() string { return envString("METRICS_ADDR", ":9090") }
+
+// AppBaseURL is the public address of the web app: where the browser is sent
+// after a sign-in, and the base of links sent by mail. No trailing slash.
+// Override with APP_BASE_URL.
+func AppBaseURL() string {
+	return strings.TrimRight(envString("APP_BASE_URL", "http://localhost:8081"), "/")
+}

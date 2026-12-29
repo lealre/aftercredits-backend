@@ -19,8 +19,17 @@ const defaultExpiresAt = time.Second * 60 * 60
 // leaks nothing about which one it was.
 const invalidCredentialsMessage = "Invalid username or password"
 
+const passwordLoginDisabledMessage = "Password sign-in is disabled; use the sign-in page"
+
 func (api *API) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	logger := logx.FromContext(r.Context())
+
+	// One authentication system: with an identity provider configured,
+	// passwords are not checked here at all.
+	if api.OIDC != nil {
+		respondWithError(w, http.StatusForbidden, passwordLoginDisabledMessage)
+		return
+	}
 
 	var authReq auth.LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&authReq); err != nil {

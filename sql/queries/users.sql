@@ -89,3 +89,26 @@ DELETE FROM group_members WHERE group_id = $1 AND user_id = $2;
 SELECT g.id FROM group_members m
 JOIN groups g ON g.id = m.group_id
 WHERE m.user_id = $1 AND NOT g.deleted;
+
+-- name: GetUserByOidcSubject :one
+SELECT * FROM users WHERE oidc_subject = $1;
+
+-- name: GetUserByEmail :one
+-- Case-insensitive, and never matches the empty address legacy rows carry.
+SELECT * FROM users WHERE email <> '' AND lower(email) = lower($1);
+
+-- name: UsernameExists :one
+SELECT EXISTS(SELECT 1 FROM users WHERE username <> '' AND lower(username) = lower($1));
+
+-- name: LinkUserOidcSubject :execrows
+-- Attaches a provider identity to an account that has none yet. The
+-- "oidc_subject IS NULL" guard makes it impossible to re-point an account that
+-- is already linked: zero rows come back instead.
+UPDATE users SET oidc_subject = $2, updated_at = now()
+WHERE id = $1 AND oidc_subject IS NULL;
+
+-- name: CreateOidcUser :exec
+-- An account created by a first sign-in through the provider. It has no
+-- password here: the provider is the only way in.
+INSERT INTO users (id, name, email, username, password_hash, role, is_active, created_at, updated_at, oidc_subject)
+VALUES ($1, $2, $3, $4, '', 'user', true, $5, $5, $6);
