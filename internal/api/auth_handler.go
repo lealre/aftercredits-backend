@@ -9,6 +9,7 @@ import (
 
 	"github.com/lealre/movies-backend/internal/auth"
 	"github.com/lealre/movies-backend/internal/logx"
+	"github.com/lealre/movies-backend/internal/services/accounts"
 	"github.com/lealre/movies-backend/internal/services/users"
 )
 
@@ -66,6 +67,13 @@ func (api *API) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	// nothing an attacker can act on.
 	if !userDb.IsActive {
 		respondWithError(w, http.StatusUnauthorized, invalidCredentialsMessage)
+		return
+	}
+
+	// Only reached with the right password, so saying "confirm your email"
+	// here reveals nothing to someone who does not already own the account.
+	if err := accounts.CheckCanLogIn(userDb); err != nil {
+		respondWithError(w, accounts.ErrorMap[err], err.Error())
 		return
 	}
 

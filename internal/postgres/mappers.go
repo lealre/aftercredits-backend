@@ -23,19 +23,20 @@ const uniqueViolationCode = "23505"
 // into the storage-neutral models.User used by the service layer.
 func userRowToModel(u database.User, groups []string) models.User {
 	return models.User{
-		Id:           u.ID,
-		Name:         u.Name,
-		Email:        u.Email,
-		Username:     u.Username,
-		PasswordHash: u.PasswordHash,
-		AvatarURL:    textToPtr(u.AvatarUrl),
-		Groups:       groups,
-		Role:         models.UserRole(u.Role),
-		IsActive:     u.IsActive,
-		TokenVersion: int(u.TokenVersion),
-		LastLoginAt:  timestamptzToPtr(u.LastLoginAt),
-		CreatedAt:    u.CreatedAt.Time,
-		UpdatedAt:    u.UpdatedAt.Time,
+		Id:              u.ID,
+		Name:            u.Name,
+		Email:           u.Email,
+		Username:        u.Username,
+		PasswordHash:    u.PasswordHash,
+		AvatarURL:       textToPtr(u.AvatarUrl),
+		Groups:          groups,
+		Role:            models.UserRole(u.Role),
+		IsActive:        u.IsActive,
+		TokenVersion:    int(u.TokenVersion),
+		LastLoginAt:     timestamptzToPtr(u.LastLoginAt),
+		EmailVerifiedAt: timestamptzToPtr(u.EmailVerifiedAt),
+		CreatedAt:       u.CreatedAt.Time,
+		UpdatedAt:       u.UpdatedAt.Time,
 	}
 }
 

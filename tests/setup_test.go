@@ -26,6 +26,9 @@ var (
 	testStore   *pgstore.Store
 	testQueries *database.Queries
 	testServer  *httptest.Server
+	// testMailer records every mail the shared server sends instead of
+	// delivering it.
+	testMailer = &capturingMailer{}
 )
 
 func TestMain(m *testing.M) {
@@ -69,7 +72,7 @@ func TestMain(m *testing.M) {
 	// outliving the pool they are using.
 	serverCtx, stopServerWork := context.WithCancel(ctx)
 
-	handler := server.NewServerWithProvider(serverCtx, testStore, newFakeTitleProvider(), "test-secret", metrics.New(nil))
+	handler := server.NewServerWithProvider(serverCtx, testStore, newFakeTitleProvider(), "test-secret", metrics.New(nil), server.WithMailer(testMailer))
 	testServer = httptest.NewServer(handler)
 
 	code := m.Run()
@@ -98,9 +101,11 @@ func resetDB(t *testing.T) {
 	t.Helper()
 	const stmt = `TRUNCATE users, titles, ratings, rating_seasons, comments,
 		comment_seasons, groups, group_members, group_titles,
-		group_title_seasons, activity_events, activity_event_reads, activity_read_floors
+		group_title_seasons, activity_events, activity_event_reads, activity_read_floors,
+		account_tokens
 		RESTART IDENTITY CASCADE`
 	if _, err := testPool.Exec(context.Background(), stmt); err != nil {
 		t.Fatalf("failed to reset db: %v", err)
 	}
+	testMailer.reset()
 }

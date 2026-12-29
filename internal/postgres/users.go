@@ -71,17 +71,18 @@ func (s *Store) AdminExists(ctx context.Context) (bool, error) {
 
 func (s *Store) AddUser(ctx context.Context, user models.User) error {
 	err := s.q.CreateUser(ctx, database.CreateUserParams{
-		ID:           user.Id,
-		Name:         user.Name,
-		Email:        user.Email,
-		Username:     user.Username,
-		PasswordHash: user.PasswordHash,
-		AvatarUrl:    ptrToText(user.AvatarURL),
-		Role:         string(user.Role),
-		IsActive:     user.IsActive,
-		LastLoginAt:  ptrToTimestamptz(user.LastLoginAt),
-		CreatedAt:    timeToTimestamptz(user.CreatedAt),
-		UpdatedAt:    timeToTimestamptz(user.UpdatedAt),
+		ID:              user.Id,
+		Name:            user.Name,
+		Email:           user.Email,
+		Username:        user.Username,
+		PasswordHash:    user.PasswordHash,
+		AvatarUrl:       ptrToText(user.AvatarURL),
+		Role:            string(user.Role),
+		IsActive:        user.IsActive,
+		LastLoginAt:     ptrToTimestamptz(user.LastLoginAt),
+		CreatedAt:       timeToTimestamptz(user.CreatedAt),
+		UpdatedAt:       timeToTimestamptz(user.UpdatedAt),
+		EmailVerifiedAt: ptrToTimestamptz(user.EmailVerifiedAt),
 	})
 	if err != nil {
 		if isUniqueViolation(err) {

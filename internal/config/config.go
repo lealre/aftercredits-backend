@@ -118,3 +118,15 @@ func MetricsEnabled() bool { return envBool("METRICS_ENABLED", true) }
 // anything, so a non-container run on a shared network should set
 // METRICS_ADDR=127.0.0.1:9090.
 func MetricsAddr() string { return envString("METRICS_ADDR", ":9090") }
+
+// SignupEnabled reports whether anyone may create an account. It defaults to
+// OFF: with it unset, POST /signup refuses and accounts are still created only
+// by an administrator, exactly as before self-service accounts existed.
+// Override with SIGNUP_ENABLED.
+func SignupEnabled() bool { return envBool("SIGNUP_ENABLED", false) }
+
+// AppBaseURL is the public address of the web app, used to build the links
+// sent by mail. No trailing slash. Override with APP_BASE_URL.
+func AppBaseURL() string {
+	return strings.TrimRight(envString("APP_BASE_URL", "http://localhost:8081"), "/")
+}

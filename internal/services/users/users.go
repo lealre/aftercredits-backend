@@ -49,13 +49,57 @@ func GetUserById(db store.Store, ctx context.Context, id string) (UserResponse, 
 	return MapDbUserToApiUserResponse(userDb), nil
 }
 
+// AddUser creates an account on an administrator's behalf. The administrator
+// vouches for the address, so it is stored as already confirmed.
 func AddUser(db store.Store, ctx context.Context, newUser NewUserRequest) (UserResponse, error) {
-	if err := validateUserStrings(newUser.Name, newUser.Email, newUser.Username); err != nil {
+	userDb, err := createUser(db, ctx, newUser, true)
+	if err != nil {
 		return UserResponse{}, err
 	}
+	return MapDbUserToApiUserResponse(userDb), nil
+}
 
-	if err := validatePassword(newUser.Password); err != nil {
-		return UserResponse{}, err
+// AddUnverifiedUser creates a self-service account. Its address is not
+// confirmed, so it cannot log in until the mailed link has been followed.
+func AddUnverifiedUser(db store.Store, ctx context.Context, newUser NewUserRequest) (models.User, error) {
+	return createUser(db, ctx, newUser, false)
+}
+
+// ValidateNewUser applies the field and password rules without touching the
+// database.
+func ValidateNewUser(newUser NewUserRequest) error {
+	if err := validateUserStrings(newUser.Name, newUser.Email, newUser.Username); err != nil {
+		return err
+	}
+	return validatePassword(newUser.Password)
+}
+
+// ValidatePassword applies the password policy.
+func ValidatePassword(password string) error { return validatePassword(password) }
+
+// SetPassword stores a new password without asking for the current one. The
+// caller has already proven the right to do so (a mailed reset link). Like
+// ChangePassword it invalidates every token the account held.
+func SetPassword(db store.Store, ctx context.Context, userId, newPassword string) error {
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+	newHash, err := auth.HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := db.UpdateUserPassword(ctx, userId, newHash); err != nil {
+		if errors.Is(err, store.ErrRecordNotFound) {
+			return ErrUserNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func createUser(db store.Store, ctx context.Context, newUser NewUserRequest, emailVerified bool) (models.User, error) {
+	if err := ValidateNewUser(newUser); err != nil {
+		return models.User{}, err
 	}
 
 	// Reject a duplicate BEFORE hashing, so a replayed registration does not
@@ -63,15 +107,15 @@ func AddUser(db store.Store, ctx context.Context, newUser NewUserRequest) (UserR
 	// remain the race backstop (handled below).
 	exists, err := db.UserExistsByUsernameOrEmail(ctx, newUser.Username, newUser.Email)
 	if err != nil {
-		return UserResponse{}, err
+		return models.User{}, err
 	}
 	if exists {
-		return UserResponse{}, ErrCredentialsAlreadyExists
+		return models.User{}, ErrCredentialsAlreadyExists
 	}
 
 	passorHash, err := auth.HashPassword(newUser.Password)
 	if err != nil {
-		return UserResponse{}, err
+		return models.User{}, err
 	}
 
 	now := time.Now()
@@ -86,16 +130,19 @@ func AddUser(db store.Store, ctx context.Context, newUser NewUserRequest) (UserR
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
+	if emailVerified && newUser.Email != "" {
+		userDb.EmailVerifiedAt = &now
+	}
 
 	err = db.AddUser(ctx, userDb)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicatedRecord) {
-			return UserResponse{}, ErrCredentialsAlreadyExists
+			return models.User{}, ErrCredentialsAlreadyExists
 		}
-		return UserResponse{}, err
+		return models.User{}, err
 	}
 
-	return MapDbUserToApiUserResponse(userDb), nil
+	return userDb, nil
 }
 
 func UpdateUserInfo(db store.Store, ctx context.Context, userId string, userUpdate UpdateUserRequest) (UserResponse, error) {

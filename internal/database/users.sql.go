@@ -42,27 +42,95 @@ func (q *Queries) AdminExists(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
+const consumeAccountToken = `-- name: ConsumeAccountToken :one
+UPDATE account_tokens
+SET used_at = now()
+WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > now()
+RETURNING user_id
+`
+
+type ConsumeAccountTokenParams struct {
+	TokenHash string
+	Purpose   string
+}
+
+// Check and consume in one statement: of two concurrent requests carrying the
+// same token, exactly one gets a row back.
+func (q *Queries) ConsumeAccountToken(ctx context.Context, arg ConsumeAccountTokenParams) (string, error) {
+	row := q.db.QueryRow(ctx, consumeAccountToken, arg.TokenHash, arg.Purpose)
+	var user_id string
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
+const countAccountTokensSince = `-- name: CountAccountTokensSince :one
+SELECT count(*) FROM account_tokens
+WHERE user_id = $1 AND purpose = $2 AND created_at > $3
+`
+
+type CountAccountTokensSinceParams struct {
+	UserID    string
+	Purpose   string
+	CreatedAt pgtype.Timestamptz
+}
+
+// Used and unused alike: this is the per-user send limit, and consuming a link
+// must not buy another mail.
+func (q *Queries) CountAccountTokensSince(ctx context.Context, arg CountAccountTokensSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAccountTokensSince, arg.UserID, arg.Purpose, arg.CreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createAccountToken = `-- name: CreateAccountToken :exec
+INSERT INTO account_tokens (id, user_id, purpose, token_hash, expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreateAccountTokenParams struct {
+	ID        string
+	UserID    string
+	Purpose   string
+	TokenHash string
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateAccountToken(ctx context.Context, arg CreateAccountTokenParams) error {
+	_, err := q.db.Exec(ctx, createAccountToken,
+		arg.ID,
+		arg.UserID,
+		arg.Purpose,
+		arg.TokenHash,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const createUser = `-- name: CreateUser :exec
 INSERT INTO users (
     id, name, email, username, password_hash, avatar_url, role,
-    is_active, last_login_at, created_at, updated_at
+    is_active, last_login_at, created_at, updated_at, email_verified_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 )
 `
 
 type CreateUserParams struct {
-	ID           string
-	Name         string
-	Email        string
-	Username     string
-	PasswordHash string
-	AvatarUrl    pgtype.Text
-	Role         string
-	IsActive     bool
-	LastLoginAt  pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID              string
+	Name            string
+	Email           string
+	Username        string
+	PasswordHash    string
+	AvatarUrl       pgtype.Text
+	Role            string
+	IsActive        bool
+	LastLoginAt     pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	EmailVerifiedAt pgtype.Timestamptz
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
@@ -78,8 +146,23 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.LastLoginAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.EmailVerifiedAt,
 	)
 	return err
+}
+
+const deleteStaleAccountTokens = `-- name: DeleteStaleAccountTokens :execrows
+DELETE FROM account_tokens WHERE expires_at < $1 AND created_at < $1
+`
+
+// Housekeeping: rows that can no longer be used and are past the window the
+// send limit looks at.
+func (q *Queries) DeleteStaleAccountTokens(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStaleAccountTokens, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteUserById = `-- name: DeleteUserById :execrows
@@ -100,7 +183,7 @@ func (q *Queries) DeleteUserById(ctx context.Context, id string) (int64, error) 
 }
 
 const getAllUsers = `-- name: GetAllUsers :many
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users ORDER BY id
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at FROM users ORDER BY id
 `
 
 func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
@@ -125,6 +208,7 @@ func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TokenVersion,
+			&i.EmailVerifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -136,8 +220,34 @@ func (q *Queries) GetAllUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const getUserByEmail = `-- name: GetUserByEmail :one
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at FROM users WHERE email <> '' AND lower(email) = lower($1)
+`
+
+// Case-insensitive, and never matches the empty address legacy rows carry.
+func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByEmail, lower)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.Username,
+		&i.PasswordHash,
+		&i.AvatarUrl,
+		&i.Role,
+		&i.IsActive,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TokenVersion,
+		&i.EmailVerifiedAt,
+	)
+	return i, err
+}
+
 const getUserById = `-- name: GetUserById :one
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users WHERE id = $1
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserById(ctx context.Context, id string) (User, error) {
@@ -156,12 +266,13 @@ func (q *Queries) GetUserById(ctx context.Context, id string) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.EmailVerifiedAt,
 	)
 	return i, err
 }
 
 const getUserByUsernameOrEmail = `-- name: GetUserByUsernameOrEmail :one
-SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version FROM users
+SELECT id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at FROM users
 WHERE (username = $1 OR $1 = '') AND (email = $2 OR $2 = '')
 `
 
@@ -186,6 +297,7 @@ func (q *Queries) GetUserByUsernameOrEmail(ctx context.Context, arg GetUserByUse
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.EmailVerifiedAt,
 	)
 	return i, err
 }
@@ -232,6 +344,21 @@ func (q *Queries) IncrementUserTokenVersion(ctx context.Context, id string) (int
 	return result.RowsAffected(), nil
 }
 
+const markUserEmailVerified = `-- name: MarkUserEmailVerified :execrows
+UPDATE users
+SET email_verified_at = COALESCE(email_verified_at, now()), updated_at = now()
+WHERE id = $1
+`
+
+// Idempotent: confirming twice keeps the first confirmation time.
+func (q *Queries) MarkUserEmailVerified(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, markUserEmailVerified, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeGroupMember = `-- name: RemoveGroupMember :exec
 DELETE FROM group_members WHERE group_id = $1 AND user_id = $2
 `
@@ -243,6 +370,24 @@ type RemoveGroupMemberParams struct {
 
 func (q *Queries) RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) error {
 	_, err := q.db.Exec(ctx, removeGroupMember, arg.GroupID, arg.UserID)
+	return err
+}
+
+const retireUnusedAccountTokens = `-- name: RetireUnusedAccountTokens :exec
+UPDATE account_tokens SET used_at = now()
+WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL
+`
+
+type RetireUnusedAccountTokensParams struct {
+	UserID  string
+	Purpose string
+}
+
+// A new link replaces the earlier unused ones of the same kind, so only the
+// most recent mail works. They are marked used rather than deleted: the
+// per-user send limit counts these rows, and deleting them would reset it.
+func (q *Queries) RetireUnusedAccountTokens(ctx context.Context, arg RetireUnusedAccountTokensParams) error {
+	_, err := q.db.Exec(ctx, retireUnusedAccountTokens, arg.UserID, arg.Purpose)
 	return err
 }
 
@@ -272,7 +417,7 @@ const updateUserInfo = `-- name: UpdateUserInfo :one
 UPDATE users
 SET name = $2, email = $3, username = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version
+RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at
 `
 
 type UpdateUserInfoParams struct {
@@ -303,6 +448,7 @@ func (q *Queries) UpdateUserInfo(ctx context.Context, arg UpdateUserInfoParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.EmailVerifiedAt,
 	)
 	return i, err
 }
@@ -311,7 +457,7 @@ const updateUserLastLoginAt = `-- name: UpdateUserLastLoginAt :one
 UPDATE users
 SET last_login_at = now()
 WHERE id = $1
-RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version
+RETURNING id, name, email, username, password_hash, avatar_url, role, is_active, last_login_at, created_at, updated_at, token_version, email_verified_at
 `
 
 func (q *Queries) UpdateUserLastLoginAt(ctx context.Context, id string) (User, error) {
@@ -330,6 +476,7 @@ func (q *Queries) UpdateUserLastLoginAt(ctx context.Context, id string) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TokenVersion,
+		&i.EmailVerifiedAt,
 	)
 	return i, err
 }
@@ -383,6 +530,17 @@ type UserExistsByUsernameOrEmailParams struct {
 // violation afterwards. The unique indexes remain the race backstop.
 func (q *Queries) UserExistsByUsernameOrEmail(ctx context.Context, arg UserExistsByUsernameOrEmailParams) (bool, error) {
 	row := q.db.QueryRow(ctx, userExistsByUsernameOrEmail, arg.Username, arg.Email)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const usernameExists = `-- name: UsernameExists :one
+SELECT EXISTS(SELECT 1 FROM users WHERE username <> '' AND username = $1)
+`
+
+func (q *Queries) UsernameExists(ctx context.Context, username string) (bool, error) {
+	row := q.db.QueryRow(ctx, usernameExists, username)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/lealre/movies-backend/internal/mail"
 	"github.com/lealre/movies-backend/internal/services/activity"
 	"github.com/lealre/movies-backend/internal/store"
 	"github.com/lealre/movies-backend/internal/titleprovider"
@@ -20,6 +21,10 @@ type API struct {
 	Secret   *string
 	Provider titleprovider.Provider
 
+	// Mailer delivers confirmation, reset and invitation mail. Never nil: the
+	// server sets a log-only sender when none is given.
+	Mailer mail.Sender
+
 	// Stream is nil unless ACTIVITY_FEED_ENABLED is on: the server only builds
 	// it — and only registers the two routes that use it — inside the flag
 	// branch, so with the feature off there is no hub, no ticket store and no
@@ -33,6 +38,16 @@ func NewAPI(db store.Store, provider titleprovider.Provider) *API {
 
 var PublicPaths = map[string]bool{
 	"POST /login": true,
+	// Self-service account flows. Each is reachable without a token by
+	// necessity (the caller has no account yet, or cannot log in). Sign-up is
+	// additionally gated by SIGNUP_ENABLED inside the service; the rest prove
+	// their right with a mailed single-use token, or only ever trigger a mail
+	// to an address that already has an account.
+	"POST /signup":                   true,
+	"POST /auth/verify-email":        true,
+	"POST /auth/resend-verification": true,
+	"POST /auth/forgot-password":     true,
+	"POST /auth/reset-password":      true,
 	// Registration is NOT public. Once the API faces the open internet an
 	// unauthenticated POST /users is a free account for every attacker, which is
 	// the precondition for most of the authenticated-only attack surface. New

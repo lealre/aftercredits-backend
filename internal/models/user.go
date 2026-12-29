@@ -21,6 +21,8 @@ type User struct {
 	IsActive     bool
 	TokenVersion int
 	LastLoginAt  *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// EmailVerifiedAt is nil until the address has been confirmed.
+	EmailVerifiedAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

@@ -8,6 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccountToken struct {
+	ID        string
+	UserID    string
+	Purpose   string
+	TokenHash string
+	ExpiresAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type ActivityEvent struct {
 	ID        string
 	Seq       int64
@@ -135,16 +145,17 @@ type Title struct {
 }
 
 type User struct {
-	ID           string
-	Name         string
-	Email        string
-	Username     string
-	PasswordHash string
-	AvatarUrl    pgtype.Text
-	Role         string
-	IsActive     bool
-	LastLoginAt  pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	TokenVersion int32
+	ID              string
+	Name            string
+	Email           string
+	Username        string
+	PasswordHash    string
+	AvatarUrl       pgtype.Text
+	Role            string
+	IsActive        bool
+	LastLoginAt     pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	TokenVersion    int32
+	EmailVerifiedAt pgtype.Timestamptz
 }
