@@ -39,8 +39,6 @@ func addUser(t *testing.T, user users.NewUserRequest) (users.UserResponse, strin
 		IsActive:     true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
-		// Seeded accounts stand for ones an administrator created: confirmed.
-		EmailVerifiedAt: &now,
 	}
 	require.NoError(t, testStore.AddUser(ctx, userDb))
 
@@ -72,8 +70,6 @@ func seedUserInStore(t *testing.T, user users.NewUserRequest) models.User {
 		IsActive:     true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
-		// Seeded accounts stand for ones an administrator created: confirmed.
-		EmailVerifiedAt: &now,
 	}
 	require.NoError(t, testStore.AddUser(context.Background(), userDb))
 	return userDb
@@ -114,8 +110,6 @@ func addUserAdminInDb(t *testing.T, user users.NewUserRequest) (models.User, str
 		IsActive:     true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
-		// Seeded accounts stand for ones an administrator created: confirmed.
-		EmailVerifiedAt: &now,
 	}
 	require.NoError(t, testStore.AddUser(ctx, userDb))
 

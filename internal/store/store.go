@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"time"
 
 	"github.com/lealre/movies-backend/internal/generics"
 	"github.com/lealre/movies-backend/internal/models"
@@ -34,22 +33,6 @@ type Store interface {
 	UpdateUserLastLoginAt(ctx context.Context, userId string) (models.User, error)
 	UpdateUserGroup(ctx context.Context, userId string, groupId string) (models.User, error)
 	RemoveGroupFromUser(ctx context.Context, userId, groupId string) error
-
-	// ----- Account email flows -----
-
-	// GetUserByEmail matches case-insensitively and never matches an empty
-	// address.
-	GetUserByEmail(ctx context.Context, email string) (models.User, error)
-	UsernameExists(ctx context.Context, username string) (bool, error)
-	MarkUserEmailVerified(ctx context.Context, id string) error
-	// ReplaceAccountToken stores token and retires the user's earlier unused
-	// tokens of the same purpose, so only the most recent link works.
-	ReplaceAccountToken(ctx context.Context, token models.AccountToken) error
-	// ConsumeAccountToken marks an unused, unexpired token as used and returns
-	// its user id. It returns ErrRecordNotFound for anything else, and of two
-	// concurrent calls with the same token exactly one succeeds.
-	ConsumeAccountToken(ctx context.Context, tokenHash string, purpose models.AccountTokenPurpose) (string, error)
-	CountAccountTokensSince(ctx context.Context, userId string, purpose models.AccountTokenPurpose, since time.Time) (int64, error)
 
 	// ----- Titles -----
 

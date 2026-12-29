@@ -150,7 +150,6 @@ var tableNames = []string{
 	"comments", "comment_seasons", "groups", "group_members",
 	"group_titles", "group_title_seasons",
 	"activity_events", "activity_event_reads", "activity_read_floors", "activity_visible_events",
-	"account_tokens",
 }
 
 // existingTables returns which of tableNames are currently present in the

@@ -13,7 +13,6 @@ import (
 	"github.com/lealre/movies-backend/internal/activity"
 	"github.com/lealre/movies-backend/internal/api"
 	"github.com/lealre/movies-backend/internal/config"
-	"github.com/lealre/movies-backend/internal/mail"
 	"github.com/lealre/movies-backend/internal/metrics"
 	activityservice "github.com/lealre/movies-backend/internal/services/activity"
 	"github.com/lealre/movies-backend/internal/store"
@@ -37,22 +36,7 @@ func NewServer(ctx context.Context, st store.Store, m *metrics.Metrics) (http.Ha
 		return nil, fmt.Errorf("JWT_SECRET must be set")
 	}
 	slog.Info("title provider selected", "provider", provider.Name())
-	// A selected-but-misconfigured mail provider stops the start, rather than
-	// leaving every confirmation and reset mail to fail later, one at a time.
-	mailer, err := mail.FromEnv()
-	if err != nil {
-		return nil, err
-	}
-	return NewServerWithProvider(ctx, st, provider, secret, m, WithMailer(mailer)), nil
-}
-
-// Option adjusts the server NewServerWithProvider builds.
-type Option func(*api.API)
-
-// WithMailer sets the sender for account and invitation mail. Without it the
-// server uses the log-only sender, which delivers nothing.
-func WithMailer(s mail.Sender) Option {
-	return func(a *api.API) { a.Mailer = s }
+	return NewServerWithProvider(ctx, st, provider, secret, m), nil
 }
 
 // NewServerWithProvider builds the server with an explicit title provider and
@@ -60,23 +44,14 @@ func WithMailer(s mail.Sender) Option {
 // network) and a test secret. ctx bounds the background work it starts — see
 // NewServer. m is the metrics registry the chain reports into; it is never nil,
 // and callers with no pool pass metrics.New(nil).
-func NewServerWithProvider(ctx context.Context, st store.Store, provider titleprovider.Provider, secret string, m *metrics.Metrics, opts ...Option) http.Handler {
+func NewServerWithProvider(ctx context.Context, st store.Store, provider titleprovider.Provider, secret string, m *metrics.Metrics) http.Handler {
 	mux := http.NewServeMux()
 
 	a := api.NewAPI(st, provider)
-	a.Mailer = mail.LogSender{}
-	for _, opt := range opts {
-		opt(a)
-	}
 
 	a.Secret = &secret
 
 	mux.HandleFunc("POST /login", a.LoginHandler)
-	mux.HandleFunc("POST /signup", a.SignUp)
-	mux.HandleFunc("POST /auth/verify-email", a.VerifyEmail)
-	mux.HandleFunc("POST /auth/resend-verification", a.ResendVerification)
-	mux.HandleFunc("POST /auth/forgot-password", a.ForgotPassword)
-	mux.HandleFunc("POST /auth/reset-password", a.ResetPassword)
 
 	mux.HandleFunc("GET /users", a.GetUsers)
 	mux.HandleFunc("GET /users/me", a.GetUserMe)
