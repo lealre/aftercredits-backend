@@ -105,6 +105,33 @@ type Store interface {
 	GetGroupTitle(ctx context.Context, groupId, titleId string) (models.GroupPagedTitle, error)
 	GroupHasTitleEntries(ctx context.Context, groupId string, watched *bool, titleTypes []string) (bool, error)
 
+	// ----- Group invitations -----
+
+	// ReserveInviteSend records one invitation email about to be sent, unless
+	// a limit refuses it. It returns the reservation's id, to be passed to
+	// ReleaseInviteSend if the message then fails to leave. Refusals are
+	// ErrInviteOptedOut, ErrInviteCooldown, ErrInviteRecipientLimit,
+	// ErrInviteSenderLimit and ErrInviteGlobalLimit.
+	ReserveInviteSend(ctx context.Context, send models.InviteSend, limits models.InviteSendLimits) (int64, error)
+	ReleaseInviteSend(ctx context.Context, id int64) error
+	// UpsertPendingInvite writes the invitation, or refreshes the pending one
+	// for the same group and mailbox with the new link and expiry.
+	UpsertPendingInvite(ctx context.Context, invite models.NewInvite) (models.GroupInvite, error)
+	CountPendingInvites(ctx context.Context, groupId string) (int64, error)
+	ListPendingInvites(ctx context.Context, groupId string) ([]models.GroupInvite, error)
+	GetInviteForGroup(ctx context.Context, inviteId, groupId string) (models.GroupInvite, error)
+	GetInviteByTokenHash(ctx context.Context, tokenHash string) (models.GroupInvite, error)
+	// RevokeInvite returns ErrRecordNotFound when there is no pending
+	// invitation with that id in that group.
+	RevokeInvite(ctx context.Context, inviteId, groupId string) error
+	// AcceptInvite makes userId a member of the invitation's group and uses
+	// the invitation up, in one transaction. It returns ErrRecordNotFound when
+	// the invitation is not pending, has expired, or its group is gone.
+	AcceptInvite(ctx context.Context, inviteId, userId string) (groupId string, err error)
+	// OptOutOfInvites stops all future invitations to a mailbox and revokes
+	// the ones waiting for it.
+	OptOutOfInvites(ctx context.Context, emailKey string) error
+
 	// ----- ActivityEvents -----
 
 	InsertActivityEvents(ctx context.Context, events []models.ActivityEvent) error

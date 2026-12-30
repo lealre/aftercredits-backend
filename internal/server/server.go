@@ -14,6 +14,7 @@ import (
 	"github.com/lealre/movies-backend/internal/activity"
 	"github.com/lealre/movies-backend/internal/api"
 	"github.com/lealre/movies-backend/internal/config"
+	"github.com/lealre/movies-backend/internal/mail"
 	"github.com/lealre/movies-backend/internal/metrics"
 	"github.com/lealre/movies-backend/internal/oidcauth"
 	activityservice "github.com/lealre/movies-backend/internal/services/activity"
@@ -51,6 +52,16 @@ func NewServer(ctx context.Context, st store.Store, m *metrics.Metrics) (http.Ha
 		slog.Info("sign-in goes through the identity provider", "issuer", oidcCfg.Issuer)
 		opts = append(opts, WithOIDC(*oidcCfg, config.AppBaseURL()))
 	}
+	// Mail is on only when a provider is named. Left unset, nothing that
+	// sends mail is offered at all, rather than offered and silently dropped.
+	if strings.TrimSpace(os.Getenv("MAIL_PROVIDER")) != "" {
+		sender, err := mail.FromEnv()
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("outgoing mail is on; group invitations are available")
+		opts = append(opts, WithMail(sender, config.AppBaseURL()))
+	}
 	return NewServerWithProvider(ctx, st, provider, secret, m, opts...), nil
 }
 
@@ -63,6 +74,15 @@ func WithOIDC(cfg oidcauth.Config, appBaseURL string) Option {
 	return func(a *api.API) {
 		a.OIDC = oidcauth.New(cfg)
 		a.LoginCodes = activity.NewTicketStore()
+		a.AppBaseURL = strings.TrimRight(appBaseURL, "/")
+	}
+}
+
+// WithMail turns on what needs outgoing mail (group invitations). appBaseURL
+// is the web app's public address, the base of the links in the messages.
+func WithMail(sender mail.Sender, appBaseURL string) Option {
+	return func(a *api.API) {
+		a.Mail = sender
 		a.AppBaseURL = strings.TrimRight(appBaseURL, "/")
 	}
 }
@@ -108,6 +128,16 @@ func NewServerWithProvider(ctx context.Context, st store.Store, provider titlepr
 	mux.HandleFunc("GET /groups/{id}/users", a.GetUsersFromGroup)
 	mux.HandleFunc("POST /groups/{id}/users", a.AddUserToGroup)
 	// Group - Titles
+	if a.Mail != nil {
+		mux.HandleFunc("GET /groups/{id}/invites", a.ListGroupInvites)
+		mux.HandleFunc("POST /groups/{id}/invites", a.SendGroupInvite)
+		mux.HandleFunc("POST /groups/{id}/invites/{inviteId}/resend", a.ResendGroupInvite)
+		mux.HandleFunc("DELETE /groups/{id}/invites/{inviteId}", a.RevokeGroupInvite)
+		mux.HandleFunc("POST /invites/look", a.LookAtInvite)
+		mux.HandleFunc("POST /invites/accept", a.AcceptInvite)
+		mux.HandleFunc("POST /invites/stop", a.StopInvites)
+	}
+
 	mux.HandleFunc("GET /groups/{id}/titles", a.GetTitlesFromGroup)
 	// One title's group-scoped detail, same shape as one element of the list
 	// above. An ordinary group-titles read: the activity feed uses it to

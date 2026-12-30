@@ -19,11 +19,14 @@ var layout = template.Must(template.New("layout").Parse(`<!doctype html>
 <tr><td style="font-size:18px;font-weight:600;padding-bottom:16px">After Credits</td></tr>
 <tr><td style="font-size:15px;line-height:1.55;padding-bottom:24px">{{.Intro}}</td></tr>
 <tr><td style="padding-bottom:24px"><a href="{{.URL}}" style="display:inline-block;background:#f0b93b;color:#14161a;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">{{.Button}}</a></td></tr>
-<tr><td style="font-size:13px;line-height:1.5;color:#9a9ca3">{{.Footer}}<br><br>If the button does not work, copy this address into your browser:<br><span style="word-break:break-all">{{.URL}}</span></td></tr>
+<tr><td style="font-size:13px;line-height:1.5;color:#9a9ca3">{{.Footer}}<br><br>If the button does not work, copy this address into your browser:<br><span style="word-break:break-all">{{.URL}}</span>{{if .StopURL}}<br><br>Do not want invitations from After Credits? <a href="{{.StopURL}}" style="color:#9a9ca3">Stop them for this address</a>.{{end}}</td></tr>
 </table></td></tr></table></body></html>`))
 
 type content struct {
 	Intro, Button, Footer, URL string
+	// StopURL, when set, adds the line that lets the recipient refuse all
+	// further messages of this kind.
+	StopURL string
 }
 
 func build(to, subject string, c content) Message {
@@ -31,7 +34,11 @@ func build(to, subject string, c content) Message {
 	// Execute cannot fail here: the template is parsed at init and the data
 	// is a flat struct of strings.
 	_ = layout.Execute(&html, c)
-	text := strings.Join([]string{c.Intro, "", c.Button + ": " + c.URL, "", c.Footer}, "\n")
+	lines := []string{c.Intro, "", c.Button + ": " + c.URL, "", c.Footer}
+	if c.StopURL != "" {
+		lines = append(lines, "", "Stop invitations to this address: "+c.StopURL)
+	}
+	text := strings.Join(lines, "\n")
 	return Message{To: to, Subject: subject, Text: text, HTML: html.String()}
 }
 
@@ -65,8 +72,9 @@ func safeName(name string) string {
 
 // GroupInvite invites its recipient to join a group. inviterName and
 // groupName are user-supplied: neither appears in the subject, and each
-// appears in the body only when safeName accepts it.
-func GroupInvite(to, inviterName, groupName, url string) Message {
+// appears in the body only when safeName accepts it. stopURL is where the
+// recipient refuses all further invitations.
+func GroupInvite(to, inviterName, groupName, url, stopURL string) Message {
 	who, known := safeName(inviterName), "them"
 	if who == "" {
 		who, known = "Someone", "who sent it"
@@ -76,9 +84,10 @@ func GroupInvite(to, inviterName, groupName, url string) Message {
 		group = "the group \"" + g + "\""
 	}
 	return build(to, "You have been invited to a group on After Credits", content{
-		Intro:  who + " invited you to join " + group + " on After Credits, a shared watchlist where a group rates and comments on what it watches.",
-		Button: "See the invitation",
-		Footer: "This invitation expires in 7 days. If you do not know " + known + ", ignore this message.",
-		URL:    url,
+		Intro:   who + " invited you to join " + group + " on After Credits, a shared watchlist where a group rates and comments on what it watches.",
+		Button:  "See the invitation",
+		Footer:  "This invitation expires in 7 days. If you do not know " + known + ", ignore this message.",
+		URL:     url,
+		StopURL: stopURL,
 	})
 }

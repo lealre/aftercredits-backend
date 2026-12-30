@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/lealre/movies-backend/internal/mail"
 	"github.com/lealre/movies-backend/internal/oidcauth"
 	"github.com/lealre/movies-backend/internal/services/activity"
 	"github.com/lealre/movies-backend/internal/store"
@@ -40,6 +41,10 @@ type API struct {
 	// sent after a sign-in. No trailing slash.
 	AppBaseURL string
 
+	// Mail is nil unless outgoing mail is configured. Group invitations exist
+	// only when it is set: without it their routes are not registered.
+	Mail mail.Sender
+
 	// Stream is nil unless ACTIVITY_FEED_ENABLED is on: the server only builds
 	// it — and only registers the two routes that use it — inside the flag
 	// branch, so with the feature off there is no hub, no ticket store and no
@@ -64,6 +69,11 @@ var PublicPaths = map[string]bool{
 	"GET /auth/callback":  true,
 	"POST /auth/exchange": true,
 	"GET /auth/logout":    true,
+	// What an emailed invitation link may do without a session: describe the
+	// invitation, and stop further invitations to its mailbox. Both need the
+	// link's secret, which only the mailbox received. Accepting is NOT here.
+	"POST /invites/look": true,
+	"POST /invites/stop": true,
 	// Registration is NOT public. Once the API faces the open internet an
 	// unauthenticated POST /users is a free account for every attacker, which is
 	// the precondition for most of the authenticated-only attack surface. New

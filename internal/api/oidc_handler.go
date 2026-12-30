@@ -17,6 +17,8 @@ type AuthConfigResponse struct {
 	// Provider is "oidc" when sign-in goes through the identity provider and
 	// "password" when the application checks passwords itself.
 	Provider string `json:"provider"`
+	// Invites is true when group owners can invite people by email.
+	Invites bool `json:"invites"`
 }
 
 func (api *API) AuthConfig(w http.ResponseWriter, _ *http.Request) {
@@ -24,7 +26,7 @@ func (api *API) AuthConfig(w http.ResponseWriter, _ *http.Request) {
 	if api.OIDC != nil {
 		provider = "oidc"
 	}
-	respondWithJSON(w, http.StatusOK, AuthConfigResponse{Provider: provider})
+	respondWithJSON(w, http.StatusOK, AuthConfigResponse{Provider: provider, Invites: api.Mail != nil})
 }
 
 // The reason codes the web app's login page understands. Only these fixed

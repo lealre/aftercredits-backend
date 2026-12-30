@@ -77,6 +77,21 @@ type Group struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type GroupInvite struct {
+	ID          string
+	GroupID     string
+	InviterID   string
+	Email       string
+	EmailKey    string
+	TokenHash   string
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+	LastSentAt  pgtype.Timestamptz
+	RespondedAt pgtype.Timestamptz
+	AcceptedBy  pgtype.Text
+}
+
 type GroupMember struct {
 	GroupID string
 	UserID  string
@@ -102,6 +117,19 @@ type GroupTitleSeason struct {
 	WatchedAt pgtype.Timestamptz
 	AddedAt   pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type InviteOptout struct {
+	EmailKey  string
+	CreatedAt pgtype.Timestamptz
+}
+
+type InviteSend struct {
+	ID        int64
+	InviterID string
+	GroupID   string
+	EmailKey  string
+	SentAt    pgtype.Timestamptz
 }
 
 type Rating struct {

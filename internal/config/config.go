@@ -125,3 +125,33 @@ func MetricsAddr() string { return envString("METRICS_ADDR", ":9090") }
 func AppBaseURL() string {
 	return strings.TrimRight(envString("APP_BASE_URL", "http://localhost:8081"), "/")
 }
+
+// Invitation limits. Each is a ceiling on emails this application sends on a
+// member's say-so to an address that member chose, so each is also a ceiling
+// on how far the application can be used to pester someone.
+
+// InviteCooldownMinutes is the wait before one group may email one mailbox
+// again. Unlike the ceilings below it may be 0, which means no wait.
+func InviteCooldownMinutes() int {
+	if v := strings.TrimSpace(os.Getenv("INVITE_COOLDOWN_MINUTES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return 60
+}
+
+// InviteRecipientPerDay and InviteRecipientPerMonth cap what one mailbox
+// receives, from every sender and group together.
+func InviteRecipientPerDay() int   { return envInt("INVITE_RECIPIENT_PER_DAY", 3) }
+func InviteRecipientPerMonth() int { return envInt("INVITE_RECIPIENT_PER_MONTH", 10) }
+
+// InviteSenderPerDay caps what one account sends.
+func InviteSenderPerDay() int { return envInt("INVITE_SENDER_PER_DAY", 20) }
+
+// InviteGlobalPerDay caps what the whole application sends; the mail
+// provider's daily allowance is shared with sign-in mail.
+func InviteGlobalPerDay() int { return envInt("INVITE_GLOBAL_PER_DAY", 50) }
+
+// MaxPendingInvitesPerGroup caps the invitations one group has open at once.
+func MaxPendingInvitesPerGroup() int { return envInt("MAX_PENDING_INVITES_PER_GROUP", 20) }

@@ -74,7 +74,8 @@ func resetDB(t *testing.T) {
 	ctx := context.Background()
 	const stmt = `TRUNCATE users, titles, ratings, rating_seasons, comments,
 		comment_seasons, groups, group_members, group_titles,
-		group_title_seasons, activity_events, activity_event_reads, activity_read_floors
+		group_title_seasons, activity_events, activity_event_reads, activity_read_floors,
+		group_invites, invite_sends, invite_optouts
 		RESTART IDENTITY CASCADE`
 
 	if _, err := newTestPool(t).Exec(ctx, stmt); err != nil {
@@ -150,6 +151,7 @@ var tableNames = []string{
 	"comments", "comment_seasons", "groups", "group_members",
 	"group_titles", "group_title_seasons",
 	"activity_events", "activity_event_reads", "activity_read_floors", "activity_visible_events",
+	"group_invites", "invite_sends", "invite_optouts",
 }
 
 // existingTables returns which of tableNames are currently present in the
