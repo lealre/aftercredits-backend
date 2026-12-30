@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/lealre/movies-backend/internal/models"
@@ -225,5 +226,52 @@ func TestProviderSignIn_Protections(t *testing.T) {
 		assert.Equal(t, p.srv.URL+"/end_session", loc.Scheme+"://"+loc.Host+loc.Path)
 		assert.Equal(t, oidcAppBase+"/", loc.Query().Get("post_logout_redirect_uri"))
 		assert.Equal(t, oidcClientID, loc.Query().Get("client_id"))
+	})
+
+	t.Run("two attempts open in the same browser both finish", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		b := newBrowser(t)
+		first := browserGet(t, b, srv, "/api/auth/login")
+		second := browserGet(t, b, srv, "/api/auth/login")
+		code2, state2 := p.approve(t, second.String(), ana)
+		assert.NotEmpty(t, loginCodeFrom(t, browserFinish(t, b, srv, code2, state2)))
+		code1, state1 := p.approve(t, first.String(), ana)
+		assert.NotEmpty(t, loginCodeFrom(t, browserFinish(t, b, srv, code1, state1)))
+		assert.Zero(t, flowCookies(t, b, srv), "a finished attempt leaves nothing behind")
+	})
+
+	t.Run("an attempt cannot be finished twice", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		b := newBrowser(t)
+		code, state := p.approve(t, browserGet(t, b, srv, "/api/auth/login").String(), ana)
+		assert.NotEmpty(t, loginCodeFrom(t, browserFinish(t, b, srv, code, state)))
+		assert.Equal(t, "failed", failureReason(t, browserFinish(t, b, srv, code, state)))
+	})
+
+	t.Run("a browser cannot pile up unfinished attempts", func(t *testing.T) {
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		b := newBrowser(t)
+		for i := 0; i < 23; i++ {
+			browserGet(t, b, srv, "/api/auth/login")
+			assert.LessOrEqual(t, flowCookies(t, b, srv), 5)
+		}
+	})
+
+	t.Run("signing out after a sign-in names the session to end, once", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		b := newBrowser(t)
+		code, state := p.approve(t, browserGet(t, b, srv, "/api/auth/login").String(), ana)
+		require.NotEmpty(t, loginCodeFrom(t, browserFinish(t, b, srv, code, state)))
+
+		hint := browserGet(t, b, srv, "/api/auth/logout").Query().Get("id_token_hint")
+		assert.Equal(t, 3, len(strings.Split(hint, ".")), "the hint is the provider's ID token")
+		assert.Empty(t, browserGet(t, b, srv, "/api/auth/logout").Query().Get("id_token_hint"), "it is forgotten after use")
 	})
 }

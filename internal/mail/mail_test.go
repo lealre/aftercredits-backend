@@ -48,10 +48,10 @@ func TestLogSender(t *testing.T) {
 	t.Run("logs recipient and subject but never the body", func(t *testing.T) {
 		var out bytes.Buffer
 		s := LogSender{Logger: slog.New(slog.NewTextHandler(&out, nil))}
-		msg := PasswordReset("a@example.com", "https://x.test/reset?token=SECRET-TOKEN")
+		msg := GroupInvite("a@example.com", "Ana", "Friday Films", "https://x.test/invite?token=SECRET-TOKEN")
 		require.NoError(t, s.Send(context.Background(), msg))
 		assert.Contains(t, out.String(), "a@example.com")
-		assert.Contains(t, out.String(), "Reset your After Credits password")
+		assert.Contains(t, out.String(), msg.Subject)
 		assert.NotContains(t, out.String(), "SECRET-TOKEN")
 	})
 }
@@ -75,7 +75,7 @@ func TestResendSender(t *testing.T) {
 			_ = json.Unmarshal(body, &got)
 			w.WriteHeader(http.StatusOK)
 		})
-		msg := ConfirmEmail("new@example.com", "https://x.test/confirm?token=abc")
+		msg := GroupInvite("new@example.com", "Ana", "Friday Films", "https://x.test/invite?token=abc")
 		require.NoError(t, s.Send(context.Background(), msg))
 		assert.Equal(t, "Bearer test-key", auth)
 		assert.Equal(t, []string{"new@example.com"}, got.To)
@@ -90,7 +90,7 @@ func TestResendSender(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"message":"domain is not verified"}`))
 		})
-		err := s.Send(context.Background(), ConfirmEmail("a@example.com", "https://x.test"))
+		err := s.Send(context.Background(), GroupInvite("a@example.com", "Ana", "Friday Films", "https://x.test"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "403")
 		assert.Contains(t, err.Error(), "domain is not verified")
@@ -98,24 +98,45 @@ func TestResendSender(t *testing.T) {
 	})
 }
 
-func TestTemplates(t *testing.T) {
-	t.Run("every message carries its link in both parts", func(t *testing.T) {
-		url := "https://x.test/go?token=abc123"
-		for name, msg := range map[string]Message{
-			"confirm": ConfirmEmail("a@example.com", url),
-			"reset":   PasswordReset("a@example.com", url),
-			"invite":  GroupInvite("a@example.com", "Ana", "Friday Films", url),
-		} {
-			assert.Contains(t, msg.Text, url, name)
-			assert.Contains(t, msg.HTML, "token=abc123", name)
-			assert.Equal(t, "a@example.com", msg.To, name)
-			assert.NotEmpty(t, msg.Subject, name)
-		}
+func TestGroupInvite(t *testing.T) {
+	const link = "https://x.test/go?token=abc123"
+
+	t.Run("carries its link in both parts and names the inviter and the group", func(t *testing.T) {
+		msg := GroupInvite("a@example.com", "Ana", "Friday Films", link)
+		assert.Equal(t, "a@example.com", msg.To)
+		assert.Contains(t, msg.Text, link)
+		assert.Contains(t, msg.HTML, "token=abc123")
+		assert.Contains(t, msg.Text, `Ana invited you to join the group "Friday Films"`)
 	})
-	t.Run("user-supplied names are escaped in the HTML part", func(t *testing.T) {
-		msg := GroupInvite("a@example.com", `<script>alert(1)</script>`, `<b>Group</b>`, "https://x.test")
+
+	t.Run("the subject never carries anything a user typed", func(t *testing.T) {
+		a := GroupInvite("a@example.com", "Ana", "Friday Films", link)
+		b := GroupInvite("a@example.com", "WIN A PRIZE", "claim now", link)
+		assert.Equal(t, a.Subject, b.Subject)
+	})
+
+	t.Run("names are escaped in the HTML part", func(t *testing.T) {
+		msg := GroupInvite("a@example.com", `<script>alert(1)</script>`, `<b>Group</b>`, link)
 		assert.NotContains(t, msg.HTML, "<script>")
 		assert.NotContains(t, msg.HTML, "<b>Group</b>")
-		assert.True(t, strings.Contains(msg.HTML, "&lt;script&gt;"))
+		assert.Contains(t, msg.HTML, "&lt;script&gt;")
+	})
+
+	t.Run("a name that reads as an address, or is too long, is left out", func(t *testing.T) {
+		for _, bad := range []string{
+			"visit evil.example now", "http://evil.example", "WWW.evil.example", "hxxp://x", "me@evil.example",
+			"evil\u200b.example/x", strings.Repeat("a", 41), "prize\r\nBcc: x@evil.example",
+		} {
+			msg := GroupInvite("a@example.com", bad, bad, link)
+			assert.NotContains(t, msg.Text, "evil", bad)
+			assert.NotContains(t, msg.HTML, "evil", bad)
+			assert.NotContains(t, msg.Subject, "evil", bad)
+			assert.Contains(t, msg.Text, "Someone invited you to join a group on After Credits", bad)
+		}
+	})
+
+	t.Run("ordinary names survive, tidied", func(t *testing.T) {
+		msg := GroupInvite("a@example.com", "  Zoë   O'Neil ", "Sat. night crew", link)
+		assert.Contains(t, msg.Text, `Zoë O'Neil invited you to join the group "Sat. night crew"`)
 	})
 }

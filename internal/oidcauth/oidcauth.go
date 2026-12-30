@@ -72,6 +72,10 @@ type Identity struct {
 	EmailVerified bool
 	Name          string
 	Username      string // the provider's preferred_username, may be empty
+	// IDToken is the verified token itself. It is not a credential for this
+	// application; it is kept only to tell the provider which session to end
+	// at sign-out.
+	IDToken string
 }
 
 // Authenticator runs the flow for one provider.
@@ -205,13 +209,15 @@ func (a *Authenticator) Finish(ctx context.Context, flow Flow, state, code strin
 		EmailVerified: claims.EmailVerified,
 		Name:          strings.TrimSpace(claims.Name),
 		Username:      strings.TrimSpace(claims.Username),
+		IDToken:       raw,
 	}, nil
 }
 
 // LogoutURL is where to send the browser to end the provider's own session,
-// returning to returnTo afterwards. Empty when the provider does not publish
-// an end-session endpoint.
-func (a *Authenticator) LogoutURL(ctx context.Context, returnTo string) string {
+// returning to returnTo afterwards. idToken, when known, names the session to
+// end, so the provider does not have to ask the person which one. Empty when
+// the provider does not publish an end-session endpoint.
+func (a *Authenticator) LogoutURL(ctx context.Context, returnTo, idToken string) string {
 	p, err := a.discover(ctx)
 	if err != nil {
 		return ""
@@ -223,14 +229,37 @@ func (a *Authenticator) LogoutURL(ctx context.Context, returnTo string) string {
 		return ""
 	}
 	q := url.Values{"client_id": {a.cfg.ClientID}, "post_logout_redirect_uri": {returnTo}}
+	if idToken != "" {
+		q.Set("id_token_hint", idToken)
+	}
 	return meta.EndSession + "?" + q.Encode()
 }
 
-// ----- the flow cookie -----
+// ----- cookies -----
 
-const cookieName = "ac_signin"
+// Each attempt has its own cookie, named after its state, so that starting a
+// second attempt (another tab, a double click) does not break the first.
+const (
+	flowCookiePrefix = "ac_signin_"
+	maxOpenFlows     = 5
+	sessionCookie    = "ac_idp"
+	sessionCookieTTL = 30 * 24 * time.Hour
+	maxIDTokenCookie = 3500 // browsers cap a cookie near 4096 bytes
+)
 
-// CookiePath scopes the flow cookie to the callback's directory, as the
+func flowCookieName(state string) string {
+	sum := sha256.Sum256([]byte(state))
+	return flowCookiePrefix + base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func (a *Authenticator) cookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: name, Value: value, Path: a.cookiePath(),
+		MaxAge: maxAge, HttpOnly: true, Secure: a.secure(), SameSite: http.SameSiteLaxMode,
+	}
+}
+
+// cookiePath scopes this package's cookies to the callback's directory, as the
 // browser sees it, so it is sent nowhere else.
 func (a *Authenticator) cookiePath() string {
 	u, err := url.Parse(a.cfg.RedirectURL)
@@ -253,27 +282,38 @@ func sign(key, payload []byte) string {
 
 // SetFlowCookie stores flow in the browser, signed with key so it cannot be
 // forged or altered. Lax is required, not Strict: the callback is a top-level
-// navigation arriving from the provider's site.
-func (a *Authenticator) SetFlowCookie(w http.ResponseWriter, key []byte, flow Flow) {
+// navigation arriving from the provider's site. A browser holding too many
+// unfinished attempts has them all dropped first, which bounds how many
+// cookies one browser can accumulate.
+func (a *Authenticator) SetFlowCookie(w http.ResponseWriter, r *http.Request, key []byte, flow Flow) {
+	var open []string
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, flowCookiePrefix) {
+			open = append(open, c.Name)
+		}
+	}
+	if len(open) >= maxOpenFlows {
+		for _, name := range open {
+			http.SetCookie(w, a.cookie(name, "", -1))
+		}
+	}
 	payload, _ := json.Marshal(flow)
 	value := base64.RawURLEncoding.EncodeToString(payload) + "." + sign(key, payload)
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: value, Path: a.cookiePath(),
-		MaxAge: int(flowTTL.Seconds()), HttpOnly: true, Secure: a.secure(), SameSite: http.SameSiteLaxMode,
-	})
+	http.SetCookie(w, a.cookie(flowCookieName(flow.State), value, int(flowTTL.Seconds())))
 }
 
-// ReadFlowCookie returns the flow stored by SetFlowCookie and clears it: an
-// attempt is used once.
-func (a *Authenticator) ReadFlowCookie(w http.ResponseWriter, r *http.Request, key []byte) (Flow, bool) {
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: "", Path: a.cookiePath(),
-		MaxAge: -1, HttpOnly: true, Secure: a.secure(), SameSite: http.SameSiteLaxMode,
-	})
-	c, err := r.Cookie(cookieName)
+// ReadFlowCookie returns the flow SetFlowCookie stored for the attempt that
+// state belongs to, and clears it: an attempt is used once.
+func (a *Authenticator) ReadFlowCookie(w http.ResponseWriter, r *http.Request, key []byte, state string) (Flow, bool) {
+	if state == "" {
+		return Flow{}, false
+	}
+	name := flowCookieName(state)
+	c, err := r.Cookie(name)
 	if err != nil {
 		return Flow{}, false
 	}
+	http.SetCookie(w, a.cookie(name, "", -1))
 	encoded, mac, ok := strings.Cut(c.Value, ".")
 	if !ok {
 		return Flow{}, false
@@ -287,4 +327,25 @@ func (a *Authenticator) ReadFlowCookie(w http.ResponseWriter, r *http.Request, k
 		return Flow{}, false
 	}
 	return flow, true
+}
+
+// RememberSession keeps the provider's ID token in the browser so sign-out can
+// name the session to end. The cookie is sent only to this package's routes
+// and is useless as a credential here: this application accepts an ID token
+// only fresh from the provider, bound to an attempt's nonce.
+func (a *Authenticator) RememberSession(w http.ResponseWriter, idToken string) {
+	if idToken == "" || len(idToken) > maxIDTokenCookie {
+		return
+	}
+	http.SetCookie(w, a.cookie(sessionCookie, idToken, int(sessionCookieTTL.Seconds())))
+}
+
+// ForgetSession returns what RememberSession stored, if anything, and clears it.
+func (a *Authenticator) ForgetSession(w http.ResponseWriter, r *http.Request) string {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return ""
+	}
+	http.SetCookie(w, a.cookie(sessionCookie, "", -1))
+	return c.Value
 }

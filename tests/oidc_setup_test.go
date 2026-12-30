@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -284,6 +285,58 @@ func authProvider(t *testing.T, srv *httptest.Server) string {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	return out.Provider
+}
+
+// stripAPIPrefix stands in for the reverse proxy in front of the application:
+// the browser asks for /api/..., the application is served the path without
+// the prefix. Cookies are scoped to the path the browser sees.
+type stripAPIPrefix struct{}
+
+func (stripAPIPrefix) RoundTrip(r *http.Request) (*http.Response, error) {
+	out := r.Clone(r.Context())
+	out.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
+	return http.DefaultTransport.RoundTrip(out)
+}
+
+// newBrowser is a client that keeps cookies, as a real browser does, and does
+// not follow redirects, so each step can be inspected.
+func newBrowser(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	return &http.Client{Jar: jar, Transport: stripAPIPrefix{}, CheckRedirect: noRedirect.CheckRedirect}
+}
+
+// browserGet fetches path, as the browser sees it, and returns the redirect target.
+func browserGet(t *testing.T, b *http.Client, srv *httptest.Server, path string) *url.URL {
+	t.Helper()
+	resp, err := b.Get(srv.URL + path)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	return loc
+}
+
+// browserFinish returns b from the provider to the application's callback.
+func browserFinish(t *testing.T, b *http.Client, srv *httptest.Server, code, state string) *url.URL {
+	t.Helper()
+	return browserGet(t, b, srv, "/api/auth/callback?"+url.Values{"code": {code}, "state": {state}}.Encode())
+}
+
+// flowCookies counts the unfinished sign-in attempts b is holding for srv.
+func flowCookies(t *testing.T, b *http.Client, srv *httptest.Server) int {
+	t.Helper()
+	u, err := url.Parse(srv.URL + "/api/auth/callback")
+	require.NoError(t, err)
+	n := 0
+	for _, c := range b.Jar.Cookies(u) {
+		if strings.HasPrefix(c.Name, "ac_signin_") {
+			n++
+		}
+	}
+	return n
 }
 
 func tamper(c *http.Cookie) *http.Cookie {

@@ -3,10 +3,13 @@ package mail
 import (
 	"bytes"
 	"html/template"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
-// The three messages share one layout. Every value that came from a user
+// Messages share one layout. Every value that came from a user
 // (a name, a group name) goes through html/template, so it is escaped in the
 // HTML part; the text part is plain text and needs no escaping.
 var layout = template.Must(template.New("layout").Parse(`<!doctype html>
@@ -32,33 +35,50 @@ func build(to, subject string, c content) Message {
 	return Message{To: to, Subject: subject, Text: text, HTML: html.String()}
 }
 
-// ConfirmEmail asks a new account to confirm its address.
-func ConfirmEmail(to, url string) Message {
-	return build(to, "Confirm your email for After Credits", content{
-		Intro:  "Welcome to After Credits. Confirm this email address to finish creating your account.",
-		Button: "Confirm email",
-		Footer: "This link expires in 24 hours. If you did not create an account, ignore this message.",
-		URL:    url,
-	})
-}
+// A name longer than this, or one that reads as a web address, is left out of
+// the message. An invitation is sent to an address its sender chose, with text
+// its sender chose: without this it is a way to make this application deliver
+// someone's advertisement or lure under its own name.
+const maxNameLen = 40
 
-// PasswordReset carries the link that lets its recipient choose a new password.
-func PasswordReset(to, url string) Message {
-	return build(to, "Reset your After Credits password", content{
-		Intro:  "Someone asked to reset the password for this After Credits account.",
-		Button: "Choose a new password",
-		Footer: "This link expires in 1 hour and works once. If you did not ask for it, ignore this message: your password stays as it is.",
-		URL:    url,
-	})
+var looksLikeLink = regexp.MustCompile(`(?i)://|www\.|[\pL\pN]\.[\pL]{2,}|@`)
+
+// safeName returns name tidied for use in a message, or "" when it must not
+// be used.
+func safeName(name string) string {
+	// Invisible format characters (zero-width spaces and the like) are
+	// dropped first: they are how an address is hidden from the check below.
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.FieldsFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if name == "" || utf8.RuneCountInString(name) > maxNameLen || looksLikeLink.MatchString(name) {
+		return ""
+	}
+	return name
 }
 
 // GroupInvite invites its recipient to join a group. inviterName and
-// groupName are user-supplied.
+// groupName are user-supplied: neither appears in the subject, and each
+// appears in the body only when safeName accepts it.
 func GroupInvite(to, inviterName, groupName, url string) Message {
-	return build(to, inviterName+" invited you to "+groupName+" on After Credits", content{
-		Intro:  inviterName + " invited you to join the group \"" + groupName + "\" on After Credits, a shared watchlist where a group rates and comments on what it watches.",
+	who, known := safeName(inviterName), "them"
+	if who == "" {
+		who, known = "Someone", "who sent it"
+	}
+	group := "a group"
+	if g := safeName(groupName); g != "" {
+		group = "the group \"" + g + "\""
+	}
+	return build(to, "You have been invited to a group on After Credits", content{
+		Intro:  who + " invited you to join " + group + " on After Credits, a shared watchlist where a group rates and comments on what it watches.",
 		Button: "See the invitation",
-		Footer: "This invitation expires in 7 days. If you do not know " + inviterName + ", ignore this message.",
+		Footer: "This invitation expires in 7 days. If you do not know " + known + ", ignore this message.",
 		URL:    url,
 	})
 }

@@ -55,7 +55,7 @@ func (api *API) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		api.redirectToLogin(w, r, reasonFailed)
 		return
 	}
-	api.OIDC.SetFlowCookie(w, []byte(*api.Secret), flow)
+	api.OIDC.SetFlowCookie(w, r, []byte(*api.Secret), flow)
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target, http.StatusFound)
 }
@@ -73,13 +73,13 @@ func (api *API) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	logger := logx.FromContext(ctx)
 	w.Header().Set("Cache-Control", "no-store")
 
-	flow, ok := api.OIDC.ReadFlowCookie(w, r, []byte(*api.Secret))
+	q := r.URL.Query()
+	flow, ok := api.OIDC.ReadFlowCookie(w, r, []byte(*api.Secret), q.Get("state"))
 	if !ok {
 		logger.WarnContext(ctx, "sign-in callback without a valid flow cookie")
 		api.redirectToLogin(w, r, reasonFailed)
 		return
 	}
-	q := r.URL.Query()
 	if q.Get("error") != "" || q.Get("code") == "" {
 		// The person cancelled, or the provider refused. Its own error text is
 		// logged in a bounded form and never shown.
@@ -111,6 +111,7 @@ func (api *API) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	api.OIDC.RememberSession(w, identity.IDToken)
 	code := api.LoginCodes.Issue(user.Id)
 	http.Redirect(w, r, api.AppBaseURL+"/auth/complete#code="+url.QueryEscape(code), http.StatusFound)
 }
@@ -169,7 +170,8 @@ func (api *API) OIDCLogout(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	target := api.OIDC.LogoutURL(r.Context(), api.AppBaseURL+"/")
+	w.Header().Set("Cache-Control", "no-store")
+	target := api.OIDC.LogoutURL(r.Context(), api.AppBaseURL+"/", api.OIDC.ForgetSession(w, r))
 	if target == "" {
 		target = api.AppBaseURL + "/login"
 	}
