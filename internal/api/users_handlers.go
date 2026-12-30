@@ -87,9 +87,22 @@ func (api *API) UpdateUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req users.UpdateUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		logger.ErrorContext(r.Context(), "failed to decode the request body", "err", err)
+	// Only the fields a person may change about themselves are accepted. A
+	// body that names anything else (a role, an active flag) is refused
+	// outright rather than answered with a success that quietly ignored it.
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		logger.WarnContext(r.Context(), "failed to decode the request body", "err", err)
 		respondWithError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+
+	// With an identity provider, the address is the provider's to confirm.
+	// Letting it be typed here would let one account sit on an address it
+	// never proved it owns, and block that address's owner from signing up.
+	if api.OIDC != nil && req.Email != "" && !strings.EqualFold(strings.TrimSpace(req.Email), currnetUser.Email) {
+		respondWithError(w, http.StatusForbidden, "Your email address is managed by the sign-in provider")
 		return
 	}
 

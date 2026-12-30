@@ -382,3 +382,27 @@ func TestInvitesThroughProvider(t *testing.T) {
 		require.False(t, isMember(t, group.Id, thief.Id))
 	})
 }
+
+func TestAccountUpdateGuards(t *testing.T) {
+	t.Run("A body that names a role is refused, and the role does not change", func(t *testing.T) {
+		resetDB(t)
+		user, token := addUser(t, users.NewUserRequest{Username: "plain", Email: "plain@example.com", Password: "testpass"})
+		status := call(t, testServer, http.MethodPatch, "/users/"+user.Id, token, map[string]string{"username": "plain", "role": "admin"}, nil)
+		require.Equal(t, http.StatusBadRequest, status)
+		require.Equal(t, "user", string(getUserFromDb(t, user.Id).Role))
+	})
+
+	t.Run("With a provider, an account cannot claim an address by typing it", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv, _ := newInviteServer(t, p)
+		squatter := signedIn(t, srv, p, person{Subject: "sub-squat", Email: "squatter@example.com", EmailVerified: true, Username: "squatter"})
+		status := call(t, srv, http.MethodPatch, "/users/"+squatter.Id, squatter.AccessToken, map[string]string{"username": "squatter", "email": "victim@example.com"}, nil)
+		require.Equal(t, http.StatusForbidden, status)
+		require.Equal(t, "squatter@example.com", getUserFromDb(t, squatter.Id).Email)
+
+		// The address's real owner can still sign up.
+		victim := signedIn(t, srv, p, person{Subject: "sub-victim", Email: "victim@example.com", EmailVerified: true, Username: "victim"})
+		require.NotEqual(t, squatter.Id, victim.Id)
+	})
+}
