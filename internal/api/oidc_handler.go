@@ -57,7 +57,9 @@ func (api *API) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	api.OIDC.SetFlowCookie(w, r, []byte(*api.Secret), flow)
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, target, http.StatusFound)
+	// The address is the configured provider's own authorization endpoint;
+	// the request only chooses between its login and its registration page.
+	http.Redirect(w, r, target, http.StatusFound) // #nosec G710 -- host comes from configuration, not from the request
 }
 
 // OIDCCallback receives the browser back from the provider. On success it
@@ -175,7 +177,9 @@ func (api *API) OIDCLogout(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = api.AppBaseURL + "/login"
 	}
-	http.Redirect(w, r, target, http.StatusFound)
+	// The provider's sign-out endpoint or this application's own login page.
+	// What came from the browser (the remembered ID token) is only a query value.
+	http.Redirect(w, r, target, http.StatusFound) // #nosec G710 -- host comes from configuration, not from the request
 }
 
 func truncate(s string, max int) string {

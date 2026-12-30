@@ -306,6 +306,10 @@ func flowCookieName(state string) string {
 }
 
 func (a *Authenticator) cookie(name, value string, maxAge int) *http.Cookie {
+	// Secure follows the scheme of the registered callback address: on for
+	// https, off only for a plain-http development setup, where a Secure
+	// cookie would never be sent back.
+	// #nosec G124 -- HttpOnly and SameSite are fixed; Secure is on whenever the site is https
 	return &http.Cookie{
 		Name: name, Value: value, Path: a.cookiePath(),
 		MaxAge: maxAge, HttpOnly: true, Secure: a.secure(), SameSite: http.SameSiteLaxMode,
