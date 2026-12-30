@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
@@ -161,9 +162,15 @@ func (p *fakeProvider) approve(t *testing.T, authURL string, who person) (code, 
 // the fake provider, over the suite's shared database.
 func newOIDCServer(t *testing.T, p *fakeProvider) *httptest.Server {
 	t.Helper()
+	return newOIDCServerVia(t, p, "")
+}
+
+// newOIDCServerVia is newOIDCServer with the provider's private address set.
+func newOIDCServerVia(t *testing.T, p *fakeProvider, internalURL string) *httptest.Server {
+	t.Helper()
 	cfg := oidcauth.Config{
 		Issuer: p.srv.URL, ClientID: oidcClientID, ClientSecret: oidcClientSecret,
-		RedirectURL: oidcAppBase + "/api/auth/callback",
+		RedirectURL: oidcAppBase + "/api/auth/callback", InternalURL: internalURL,
 	}
 	srv := httptest.NewServer(server.NewServerWithProvider(t.Context(), testStore, newFakeTitleProvider(),
 		"test-secret", metrics.New(nil), server.WithOIDC(cfg, oidcAppBase)))
@@ -337,6 +344,29 @@ func flowCookies(t *testing.T, b *http.Client, srv *httptest.Server) int {
 		}
 	}
 	return n
+}
+
+// privateDoor is a second address for p, as a provider on a private network
+// has. It records the paths asked of it.
+func privateDoor(t *testing.T, p *fakeProvider) (addr string, seen func() []string) {
+	t.Helper()
+	target, err := url.Parse(p.srv.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
+	var paths []string
+	door := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(door.Close)
+	return door.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), paths...)
+	}
 }
 
 func tamper(c *http.Cookie) *http.Cookie {

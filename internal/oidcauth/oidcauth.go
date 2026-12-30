@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,11 @@ type Config struct {
 	// ExtraScopes are added to "openid profile email". A provider that hosts
 	// several organizations may need one to pick the organization.
 	ExtraScopes []string
+	// InternalURL, when set, is a private address of the same provider. The
+	// server-to-server calls (metadata, token, keys) go there; the browser
+	// still goes to Issuer. For a provider on the same private network, or
+	// one whose public address this server cannot reach.
+	InternalURL string
 }
 
 // ErrNotConfigured is returned by FromEnv when some, but not all, of the
@@ -58,6 +64,7 @@ func FromEnv() (*Config, error) {
 		ClientSecret: os.Getenv("OIDC_CLIENT_SECRET"),
 		RedirectURL:  strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URL")),
 		ExtraScopes:  strings.Fields(os.Getenv("OIDC_EXTRA_SCOPES")),
+		InternalURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("OIDC_INTERNAL_URL")), "/"),
 	}
 	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RedirectURL == "" {
 		return nil, ErrNotConfigured
@@ -87,6 +94,8 @@ type Authenticator struct {
 	// signed in, while the provider is briefly unreachable.
 	mu       sync.Mutex
 	provider *oidc.Provider
+	// endSession is the provider's sign-out address, for the browser.
+	endSession string
 }
 
 func New(cfg Config) *Authenticator {
@@ -99,12 +108,62 @@ func (a *Authenticator) discover(ctx context.Context) (*oidc.Provider, error) {
 	if a.provider != nil {
 		return a.provider, nil
 	}
-	p, err := oidc.NewProvider(ctx, a.cfg.Issuer)
+	p, endSession, err := a.fetch(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oidc: discover provider: %w", err)
 	}
-	a.provider = p
+	a.provider, a.endSession = p, endSession
 	return p, nil
+}
+
+// fetch reads the provider's metadata. With an InternalURL it is read from
+// there, must still name Issuer as its issuer, and has its server-to-server
+// addresses moved to the internal address; the ones the browser visits stay
+// public.
+func (a *Authenticator) fetch(ctx context.Context) (*oidc.Provider, string, error) {
+	base := a.cfg.Issuer
+	if a.cfg.InternalURL != "" {
+		base = a.cfg.InternalURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/openid-configuration", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("metadata: HTTP %d", resp.StatusCode)
+	}
+	var meta struct {
+		Issuer     string   `json:"issuer"`
+		Auth       string   `json:"authorization_endpoint"`
+		Token      string   `json:"token_endpoint"`
+		JWKS       string   `json:"jwks_uri"`
+		UserInfo   string   `json:"userinfo_endpoint"`
+		EndSession string   `json:"end_session_endpoint"`
+		Algorithms []string `json:"id_token_signing_alg_values_supported"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&meta); err != nil {
+		return nil, "", fmt.Errorf("metadata: %w", err)
+	}
+	if strings.TrimRight(meta.Issuer, "/") != a.cfg.Issuer {
+		return nil, "", fmt.Errorf("metadata names issuer %q, expected %q", meta.Issuer, a.cfg.Issuer)
+	}
+	inside := func(u string) string {
+		if a.cfg.InternalURL != "" && strings.HasPrefix(u, a.cfg.Issuer+"/") {
+			return a.cfg.InternalURL + strings.TrimPrefix(u, a.cfg.Issuer)
+		}
+		return u
+	}
+	pc := oidc.ProviderConfig{
+		IssuerURL: meta.Issuer, AuthURL: meta.Auth, TokenURL: inside(meta.Token),
+		JWKSURL: inside(meta.JWKS), UserInfoURL: inside(meta.UserInfo), Algorithms: meta.Algorithms,
+	}
+	return pc.NewProvider(ctx), meta.EndSession, nil
 }
 
 func (a *Authenticator) oauth(p *oidc.Provider) *oauth2.Config {
@@ -218,16 +277,10 @@ func (a *Authenticator) Finish(ctx context.Context, flow Flow, state, code strin
 // end, so the provider does not have to ask the person which one. Empty when
 // the provider does not publish an end-session endpoint.
 func (a *Authenticator) LogoutURL(ctx context.Context, returnTo, idToken string) string {
-	p, err := a.discover(ctx)
-	if err != nil {
+	if _, err := a.discover(ctx); err != nil || a.endSession == "" {
 		return ""
 	}
-	var meta struct {
-		EndSession string `json:"end_session_endpoint"`
-	}
-	if err := p.Claims(&meta); err != nil || meta.EndSession == "" {
-		return ""
-	}
+	var meta = struct{ EndSession string }{a.endSession}
 	q := url.Values{"client_id": {a.cfg.ClientID}, "post_logout_redirect_uri": {returnTo}}
 	if idToken != "" {
 		q.Set("id_token_hint", idToken)

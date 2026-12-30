@@ -274,4 +274,30 @@ func TestProviderSignIn_Protections(t *testing.T) {
 		assert.Equal(t, 3, len(strings.Split(hint, ".")), "the hint is the provider's ID token")
 		assert.Empty(t, browserGet(t, b, srv, "/api/auth/logout").Query().Get("id_token_hint"), "it is forgotten after use")
 	})
+
+	t.Run("with a private address, the server talks to the provider there and the browser does not", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		door, seen := privateDoor(t, p)
+		srv := newOIDCServerVia(t, p, door)
+		authURL, cookie := startSignIn(t, srv, "")
+		assert.True(t, strings.HasPrefix(authURL, p.srv.URL+"/"), "the browser is sent to the public address")
+		code, state := p.approve(t, authURL, ana)
+		assert.NotEmpty(t, loginCodeFrom(t, finishSignIn(t, srv, code, state, cookie)))
+		assert.GreaterOrEqual(t, len(seen()), 3, "metadata, token and keys were fetched privately: %v", seen())
+	})
+
+	t.Run("a private address that answers for another issuer is refused", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		other := newFakeProvider(t)
+		door, _ := privateDoor(t, other)
+		srv := newOIDCServerVia(t, p, door)
+		resp, err := noRedirect.Get(srv.URL + "/auth/login")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "failed", failureReason(t, loc))
+	})
 }
