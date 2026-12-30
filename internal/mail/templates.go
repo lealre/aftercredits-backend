@@ -16,9 +16,9 @@ var layout = template.Must(template.New("layout").Parse(`<!doctype html>
 <html><body style="margin:0;padding:24px;background:#0f1115;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#e8e8ea">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
 <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;background:#181b22;border-radius:12px;padding:32px">
-<tr><td style="font-size:18px;font-weight:600;padding-bottom:16px">After Credits</td></tr>
+<tr><td style="font-size:18px;font-weight:600;padding-bottom:16px;color:#efc139">After Credits</td></tr>
 <tr><td style="font-size:15px;line-height:1.55;padding-bottom:24px">{{.Intro}}</td></tr>
-<tr><td style="padding-bottom:24px"><a href="{{.URL}}" style="display:inline-block;background:#f0b93b;color:#14161a;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">{{.Button}}</a></td></tr>
+<tr><td style="padding-bottom:24px"><a href="{{.URL}}" style="display:inline-block;background:#5b8def;color:#0f1218;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">{{.Button}}</a></td></tr>
 <tr><td style="font-size:13px;line-height:1.5;color:#9a9ca3">{{.Footer}}<br><br>If the button does not work, copy this address into your browser:<br><span style="word-break:break-all">{{.URL}}</span>{{if .StopURL}}<br><br>Do not want invitations from After Credits? <a href="{{.StopURL}}" style="color:#9a9ca3">Stop them for this address</a>.{{end}}</td></tr>
 </table></td></tr></table></body></html>`))
 
