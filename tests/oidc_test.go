@@ -105,6 +105,21 @@ func TestProviderSignIn_Accounts(t *testing.T) {
 		assert.Equal(t, 1, countUsers(t))
 	})
 
+	t.Run("an account already known here is refused too while its address is unconfirmed, and comes back once it is confirmed", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		first := signedIn(t, srv, p, ana)
+
+		unconfirmed := ana
+		unconfirmed.EmailVerified = false
+		assert.Equal(t, "unverified", failureReason(t, signInThroughProvider(t, srv, p, unconfirmed)))
+
+		again := signedIn(t, srv, p, ana)
+		assert.Equal(t, first.Id, again.Id)
+		assert.Equal(t, 1, countUsers(t))
+	})
+
 	t.Run("an address already linked to another identity is refused", func(t *testing.T) {
 		resetDB(t)
 		p := newFakeProvider(t)

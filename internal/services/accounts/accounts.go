@@ -50,6 +50,14 @@ func ResolveIdentity(db store.Store, ctx context.Context, id oidcauth.Identity) 
 		return models.User{}, ErrNoIdentity
 	}
 
+	// Nobody comes in on an address the provider has not confirmed, whichever
+	// way they signed in there and even when the account is already known
+	// here: the provider's own screens ask for the confirmation, and this
+	// does not depend on them.
+	if !id.EmailVerified {
+		return models.User{}, ErrEmailNotVerified
+	}
+
 	user, err := db.GetUserByOidcSubject(ctx, id.Subject)
 	if err == nil {
 		return active(user)
@@ -58,9 +66,8 @@ func ResolveIdentity(db store.Store, ctx context.Context, id oidcauth.Identity) 
 		return models.User{}, err
 	}
 
-	// From here on the address decides which account this is, so it has to be
-	// one the provider has confirmed.
-	if id.Email == "" || !id.EmailVerified {
+	// From here on the address decides which account this is.
+	if id.Email == "" {
 		return models.User{}, ErrEmailNotVerified
 	}
 
