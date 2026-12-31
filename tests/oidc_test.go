@@ -186,6 +186,14 @@ func TestProviderSignIn_Protections(t *testing.T) {
 		assert.Empty(t, browserGet(t, b, srv, "/api/auth/login").Query().Get("prompt"), "only the next attempt is affected")
 	})
 
+	t.Run("after signing out the next sign-in opens on the provider's login page, once", func(t *testing.T) {
+		srv := newOIDCServer(t, newFakeProvider(t))
+		b := newBrowser(t)
+		browserGet(t, b, srv, "/api/auth/logout")
+		assert.Equal(t, "login", browserGet(t, b, srv, "/api/auth/login").Query().Get("prompt"))
+		assert.Empty(t, browserGet(t, b, srv, "/api/auth/login").Query().Get("prompt"))
+	})
+
 	t.Run("a callback without this browser's flow cookie is refused", func(t *testing.T) {
 		resetDB(t)
 		p := newFakeProvider(t)

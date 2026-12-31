@@ -403,17 +403,19 @@ func (a *Authenticator) RememberSession(w http.ResponseWriter, idToken string) {
 	http.SetCookie(w, a.cookie(sessionCookie, idToken, int(sessionCookieTTL.Seconds())))
 }
 
-// MarkRefused notes, in this browser, that the application has just turned a
-// sign-in away. The provider still holds that identity's session and would
-// hand the same identity straight back on the next attempt, so the person
-// would never see a login page on which to choose another way in.
-func (a *Authenticator) MarkRefused(w http.ResponseWriter) {
+// ShowLoginNext notes, in this browser, that the next sign-in must open on the
+// provider's login page. Two moments need it. After the application turned a
+// sign-in away, the provider still holds that identity's session and would
+// hand the same identity straight back. After a sign-out, the provider may
+// hold another account's session and would silently enter it, which on a
+// shared computer is somebody else's account.
+func (a *Authenticator) ShowLoginNext(w http.ResponseWriter) {
 	http.SetCookie(w, a.cookie(refusedCookie, "1", int(refusedCookieTTL.Seconds())))
 }
 
-// TakeRefused reports whether MarkRefused was called for this browser, and
+// TakeShowLoginNext reports whether ShowLoginNext was called for this browser, and
 // clears the note: it is good for one attempt.
-func (a *Authenticator) TakeRefused(w http.ResponseWriter, r *http.Request) bool {
+func (a *Authenticator) TakeShowLoginNext(w http.ResponseWriter, r *http.Request) bool {
 	if _, err := r.Cookie(refusedCookie); err != nil {
 		return false
 	}
