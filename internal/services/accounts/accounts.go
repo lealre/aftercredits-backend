@@ -126,6 +126,11 @@ func create(db store.Store, ctx context.Context, id oidcauth.Identity) (models.U
 		if existing, gerr := db.GetUserByOidcSubject(ctx, id.Subject); gerr == nil {
 			return active(existing)
 		}
+		// Or the address was taken in the meantime by another identity: one
+		// address is one account, so this sign-in is refused, not retried.
+		if _, gerr := db.GetUserByEmail(ctx, id.Email); gerr == nil {
+			return models.User{}, ErrIdentityConflict
+		}
 	}
 	return models.User{}, fmt.Errorf("accounts: could not find a free username for a new account")
 }

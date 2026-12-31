@@ -513,3 +513,93 @@ func TestMigration009NumericNoteColumns(t *testing.T) {
 		t.Errorf("expected the dirty season rating (seeded noisy at 8.92) to be rounded to exactly 8.9, got %v", dirtySeasonRating)
 	}
 }
+
+// TestMigration016OneAccountPerEmail checks that 016 refuses to run while two
+// accounts share an address in different letter case (touching neither), and
+// that once it has run the database itself refuses such a second account.
+func TestMigration016OneAccountPerEmail(t *testing.T) {
+	ctx := context.Background()
+
+	dsn, terminate, err := startPostgresContainer(ctx)
+	if err != nil {
+		t.Fatalf("failed to start postgres container: %v", err)
+	}
+	defer terminate()
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("failed to open sql.DB: %v", err)
+	}
+	defer db.Close()
+
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatalf("failed to set goose dialect: %v", err)
+	}
+	if err := goose.UpTo(db, schemaDir, 15); err != nil {
+		t.Fatalf("goose up to version 15 failed: %v", err)
+	}
+
+	addUser := func(id, email string) error {
+		_, err := db.Exec(`INSERT INTO users (id, username, email) VALUES ($1, $1, $2)`, id, email)
+		return err
+	}
+	countUsers := func(t *testing.T) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM users`).Scan(&n); err != nil {
+			t.Fatalf("failed to count users: %v", err)
+		}
+		return n
+	}
+
+	t.Run("stops, and removes nothing, while an address belongs to two accounts", func(t *testing.T) {
+		for id, email := range map[string]string{"u-upper": "Ana@Example.com", "u-lower": "ana@example.com", "u-other": "bia@example.com"} {
+			if err := addUser(id, email); err != nil {
+				t.Fatalf("failed to seed %s: %v", id, err)
+			}
+		}
+
+		err := goose.Up(db, schemaDir)
+		if err == nil {
+			t.Fatal("expected goose up to fail rather than choose between two accounts")
+		}
+		for _, want := range []string{"1 address(es)", "Nothing was changed"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("expected the failure to mention %q, got: %v", want, err)
+			}
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "ana@example.com") {
+			t.Errorf("the failure must not carry anyone's address, got: %v", err)
+		}
+		version, verr := goose.GetDBVersion(db)
+		if verr != nil {
+			t.Fatalf("failed to read goose version: %v", verr)
+		}
+		if version != 15 {
+			t.Errorf("expected the database to stay at version 15, it is at %d", version)
+		}
+		if got := countUsers(t); got != 3 {
+			t.Errorf("expected all 3 accounts to remain, found %d", got)
+		}
+	})
+
+	t.Run("runs once a person has settled the pair, and then refuses a second account for an address", func(t *testing.T) {
+		if _, err := db.Exec(`UPDATE users SET email = '' WHERE id = 'u-upper'`); err != nil {
+			t.Fatalf("failed to settle the pair: %v", err)
+		}
+		if err := goose.Up(db, schemaDir); err != nil {
+			t.Fatalf("goose up failed after the pair was settled: %v", err)
+		}
+
+		if err := addUser("u-again", "ANA@example.COM"); !isUniqueViolation(err) {
+			t.Errorf("expected a unique violation for the same address in another case, got: %v", err)
+		}
+		if err := addUser("u-new", "caio@example.com"); err != nil {
+			t.Errorf("a new address must still be accepted, got: %v", err)
+		}
+		// Accounts without an address (older rows) do not collide with each other.
+		if err := addUser("u-empty", ""); err != nil {
+			t.Errorf("a second account without an address must still be accepted, got: %v", err)
+		}
+	})
+}

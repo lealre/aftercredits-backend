@@ -115,6 +115,24 @@ func TestProviderSignIn_Accounts(t *testing.T) {
 		assert.Equal(t, 1, countUsers(t))
 	})
 
+	t.Run("the same address in another letter case is the same account, never a second one", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		first := signedIn(t, srv, p, ana)
+
+		// The same person again, as the provider would report them after the
+		// address was retyped in capitals: still the one account.
+		shouting := ana
+		shouting.Email = "ANA@EXAMPLE.COM"
+		assert.Equal(t, first.Id, signedIn(t, srv, p, shouting).Id)
+
+		// Another identity with that address, in any case, gets no account.
+		other := person{Subject: "sub-someone-else", Email: "Ana@Example.Com", EmailVerified: true}
+		assert.Equal(t, "conflict", failureReason(t, signInThroughProvider(t, srv, p, other)))
+		assert.Equal(t, 1, countUsers(t))
+	})
+
 	t.Run("a deactivated account cannot sign in", func(t *testing.T) {
 		resetDB(t)
 		p := newFakeProvider(t)
