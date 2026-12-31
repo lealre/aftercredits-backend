@@ -197,8 +197,9 @@ func random() string {
 
 // Start begins an attempt. It returns the address to send the browser to and
 // the Flow to remember. With signup true the provider is asked to open on its
-// registration page instead of its login page.
-func (a *Authenticator) Start(ctx context.Context, signup bool) (string, Flow, error) {
+// registration page instead of its login page. With fresh true it is asked to
+// show its login page even if it still has a session for this browser.
+func (a *Authenticator) Start(ctx context.Context, signup, fresh bool) (string, Flow, error) {
 	p, err := a.discover(ctx)
 	if err != nil {
 		return "", Flow{}, err
@@ -210,8 +211,11 @@ func (a *Authenticator) Start(ctx context.Context, signup bool) (string, Flow, e
 		Expires:  time.Now().Add(flowTTL).Unix(),
 	}
 	opts := []oauth2.AuthCodeOption{oidc.Nonce(flow.Nonce), oauth2.S256ChallengeOption(flow.Verifier)}
-	if signup {
+	switch {
+	case signup:
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "create"))
+	case fresh:
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
 	}
 	return a.oauth(p).AuthCodeURL(flow.State, opts...), flow, nil
 }
@@ -297,6 +301,8 @@ const (
 	maxOpenFlows     = 5
 	sessionCookie    = "ac_idp"
 	sessionCookieTTL = 30 * 24 * time.Hour
+	refusedCookie    = "ac_refused"
+	refusedCookieTTL = 30 * time.Minute
 	maxIDTokenCookie = 3500 // browsers cap a cookie near 4096 bytes
 )
 
@@ -395,6 +401,24 @@ func (a *Authenticator) RememberSession(w http.ResponseWriter, idToken string) {
 		return
 	}
 	http.SetCookie(w, a.cookie(sessionCookie, idToken, int(sessionCookieTTL.Seconds())))
+}
+
+// MarkRefused notes, in this browser, that the application has just turned a
+// sign-in away. The provider still holds that identity's session and would
+// hand the same identity straight back on the next attempt, so the person
+// would never see a login page on which to choose another way in.
+func (a *Authenticator) MarkRefused(w http.ResponseWriter) {
+	http.SetCookie(w, a.cookie(refusedCookie, "1", int(refusedCookieTTL.Seconds())))
+}
+
+// TakeRefused reports whether MarkRefused was called for this browser, and
+// clears the note: it is good for one attempt.
+func (a *Authenticator) TakeRefused(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := r.Cookie(refusedCookie); err != nil {
+		return false
+	}
+	http.SetCookie(w, a.cookie(refusedCookie, "", -1))
+	return true
 }
 
 // ForgetSession returns what RememberSession stored, if anything, and clears it.

@@ -51,7 +51,11 @@ func (api *API) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	target, flow, err := api.OIDC.Start(r.Context(), r.URL.Query().Get("signup") == "1")
+	// After a sign-in this application refused, the next one must open on the
+	// provider's login page: otherwise the provider silently offers the same
+	// refused identity again, and the person cannot choose another.
+	fresh := api.OIDC.TakeRefused(w, r)
+	target, flow, err := api.OIDC.Start(r.Context(), r.URL.Query().Get("signup") == "1", fresh)
 	if err != nil {
 		logx.FromContext(r.Context()).ErrorContext(r.Context(), "failed to start the sign-in", "err", err)
 		api.redirectToLogin(w, r, reasonFailed)
@@ -101,6 +105,9 @@ func (api *API) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	user, err := accounts.ResolveIdentity(api.Db, ctx, identity)
 	if err != nil {
+		if errors.Is(err, accounts.ErrEmailNotVerified) || errors.Is(err, accounts.ErrAccountDisabled) || errors.Is(err, accounts.ErrIdentityConflict) {
+			api.OIDC.MarkRefused(w)
+		}
 		switch {
 		case errors.Is(err, accounts.ErrEmailNotVerified):
 			api.redirectToLogin(w, r, reasonUnverified)

@@ -168,6 +168,24 @@ func TestProviderSignIn_Protections(t *testing.T) {
 		assert.Equal(t, "create", su.Query().Get("prompt"))
 	})
 
+	t.Run("after a refused sign-in the next one opens on the provider's login page, once", func(t *testing.T) {
+		resetDB(t)
+		p := newFakeProvider(t)
+		srv := newOIDCServer(t, p)
+		signedIn(t, srv, p, ana)
+		other := person{Subject: "sub-someone-else", Email: "ana@example.com", EmailVerified: true}
+
+		b := newBrowser(t)
+		authURL := browserGet(t, b, srv, "/api/auth/login")
+		assert.Empty(t, authURL.Query().Get("prompt"), "an ordinary sign-in lets the provider reuse its session")
+		code, state := p.approve(t, authURL.String(), other)
+		assert.Equal(t, "conflict", failureReason(t, browserFinish(t, b, srv, code, state)))
+
+		// Without this the provider would hand the refused identity back again.
+		assert.Equal(t, "login", browserGet(t, b, srv, "/api/auth/login").Query().Get("prompt"))
+		assert.Empty(t, browserGet(t, b, srv, "/api/auth/login").Query().Get("prompt"), "only the next attempt is affected")
+	})
+
 	t.Run("a callback without this browser's flow cookie is refused", func(t *testing.T) {
 		resetDB(t)
 		p := newFakeProvider(t)
